@@ -96,6 +96,81 @@ def _random_condition(neighborhood_type: str, names: list[str],
 
 
 # ---------------------------------------------------------------------------
+# Formulas (Phase 2): random but always valid, and never dividing by 0
+# ---------------------------------------------------------------------------
+
+COMPARISONS = ["<", "<=", ">", ">=", "==", "!="]
+
+
+def _pick(items: list, rng: np.random.Generator):
+    return items[int(rng.integers(0, len(items)))]
+
+
+def _random_number_formula(names: dict, rng: np.random.Generator,
+                           depth: int = 0, inside: bool = False) -> str:
+    """A formula that gives a number.
+
+    names: {"states": [...], "variables": [...], "parameters": [...]}
+    inside: True inside a neighbor function, where only variables, parameters and numbers are allowed.
+    A divisor is always written as (abs(...) + 1), so it is never 0.
+    """
+    leaves = [str(int(rng.integers(0, 6))), _pick(names["variables"], rng)]
+    if names["parameters"]:
+        leaves.append(_pick(names["parameters"], rng))
+    if not inside:
+        state = _pick(names["states"], rng)
+        function = _pick(["sum", "avg", "min", "max"], rng)
+        variable = _pick(names["variables"], rng)
+        leaves.extend([
+            f"count({state})",
+            f"{function}({variable})",
+            f"count_where({_random_bool_formula(names, rng, 1, inside=True)})",
+            "random()",
+        ])
+
+    if depth >= 2 or rng.random() < 0.4:
+        return _pick(leaves, rng)
+
+    left = _random_number_formula(names, rng, depth + 1, inside)
+    right = _random_number_formula(names, rng, depth + 1, inside)
+    operator = _pick(["+", "-", "*", "/", "//", "%", "abs", "floor"], rng)
+    if operator in ["abs", "floor"]:
+        return f"{operator}({left})"
+    if operator in ["/", "//", "%"]:
+        return f"({left}) {operator} (abs({right}) + 1)"
+    return f"({left}) {operator} ({right})"
+
+
+def _random_bool_formula(names: dict, rng: np.random.Generator,
+                         depth: int = 0, inside: bool = False) -> str:
+    """A formula that gives true/false."""
+    if depth >= 2 or rng.random() < 0.6:
+        left = _random_number_formula(names, rng, depth + 1, inside)
+        right = _random_number_formula(names, rng, depth + 1, inside)
+        return f"{left} {_pick(COMPARISONS, rng)} {right}"
+    if rng.random() < 0.3:
+        return f"not ({_random_bool_formula(names, rng, depth + 1, inside)})"
+    word = _pick(["and", "or"], rng)
+    left = _random_bool_formula(names, rng, depth + 1, inside)
+    right = _random_bool_formula(names, rng, depth + 1, inside)
+    return f"({left}) {word} ({right})"
+
+
+def _add_formulas(rule: dict[str, Any], names: dict, rng: np.random.Generator) -> None:
+    """Maybe give a rule an expr condition and a set formula."""
+    if rng.random() < 0.5:
+        expr = {"expr": _random_bool_formula(names, rng)}
+        rule["when"] = {"all": [rule["when"], expr]} if "when" in rule else expr
+
+    if rng.random() < 0.6:
+        variable = _pick(names["variables"], rng)
+        # "% 50" keeps the values small, so no number grows too large for NumPy
+        rule["set"] = {variable: f"({_random_number_formula(names, rng)}) % 50"}
+        if rng.random() < 0.3:
+            del rule["to"]
+
+
+# ---------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------
 
@@ -141,8 +216,12 @@ def generate_random_automaton(
     neighborhood_type: str | None = None,
     num_states: int | None = None,
     num_rules: int | None = None,
+    with_formulas: bool = False,
 ) -> dict[str, Any]:
-    """Generate a random automaton as a raw JSON dict (format 2.0)."""
+    """Generate a random automaton as a raw JSON dict (format 2.0).
+
+    with_formulas: also add variables, a parameter, expr conditions and set formulas (Phase 2).
+    """
     if neighborhood_type is None:
         neighborhood_type = str(rng.choice(["moore", "von_neumann", "1d"]))
     if num_states is None:
@@ -162,7 +241,7 @@ def generate_random_automaton(
     for _ in range(num_rules):
         rules.append(_random_rule(neighborhood_type, names, rng))
 
-    return {
+    automaton = {
         "format_version": "2.0",
         "kind": "cells",
         "name": f"Random_{neighborhood_type}_{num_states}states",
@@ -170,6 +249,27 @@ def generate_random_automaton(
         "neighborhood": {"type": neighborhood_type, "radius": 1},
         "rules": rules,
     }
+    if with_formulas:
+        _add_variables_and_formulas(automaton, names, rng)
+    return automaton
+
+
+def _add_variables_and_formulas(automaton: dict[str, Any], names: list[str],
+                                rng: np.random.Generator) -> None:
+    """One or two variables (int or float), one parameter, and formulas in some rules."""
+    variables = []
+    for i in range(int(rng.integers(1, 3))):
+        kind = _pick(["int", "float"], rng)
+        variables.append({"name": f"v{i}", "type": kind, "default": 0 if kind == "int" else 0.0})
+    automaton["variables"] = variables
+    automaton["parameters"] = {"k": int(rng.integers(1, 5))}
+
+    variable_names = []
+    for variable in variables:
+        variable_names.append(variable["name"])
+    formula_names = {"states": names, "variables": variable_names, "parameters": ["k"]}
+    for rule in automaton["rules"]:
+        _add_formulas(rule, formula_names, rng)
 
 
 def generate_random_experiment(
@@ -206,11 +306,17 @@ def generate_random_experiment(
     for name, share in zip(names, shares):
         proportions[name] = float(share)
 
+    initial_state: dict[str, Any] = {"cells": {"mode": "random", "proportions": proportions}}
+    if raw_aut.get("variables"):
+        initial_state["values"] = {}
+        for variable in raw_aut["variables"]:
+            initial_state["values"][variable["name"]] = {"mode": "random", "min": 0, "max": 9}
+
     return {
         "format_version": "2.0",
         "automaton": "automata/random.json",
         "world": world,
-        "initial_state": {"cells": {"mode": "random", "proportions": proportions}},
+        "initial_state": initial_state,
         "generations": generations,
         "storage": {"mode": "all"},
         "seed": int(rng.integers(0, 2**31 - 1)),
@@ -221,6 +327,7 @@ def generate_random_case(
     rng: np.random.Generator,
     neighborhood_type: str | None = None,
     boundary: str | None = None,
+    with_formulas: bool = False,
 ) -> dict[str, Any]:
     """Generate a random automaton + experiment, validate both and load them.
 
@@ -228,7 +335,7 @@ def generate_random_case(
     where automaton / experiment are loaded exactly like real files.
     Raises ValueError if the validator finds an error (a bug in this generator).
     """
-    raw_aut = generate_random_automaton(rng, neighborhood_type)
+    raw_aut = generate_random_automaton(rng, neighborhood_type, with_formulas=with_formulas)
     raw_exp = generate_random_experiment(raw_aut, rng, boundary)
 
     issues = validate_automaton(raw_aut)
