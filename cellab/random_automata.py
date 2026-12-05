@@ -121,10 +121,12 @@ def _random_number_formula(names: dict, rng: np.random.Generator,
         state = _pick(names["states"], rng)
         function = _pick(["sum", "avg", "min", "max"], rng)
         variable = _pick(names["variables"], rng)
-        leaves.append(f"count({state})")
-        leaves.append(f"{function}({variable})")
-        leaves.append(f"count_where({_random_bool_formula(names, rng, 1, inside=True)})")
-        leaves.append("random()")
+        leaves.extend([
+            f"count({state})",
+            f"{function}({variable})",
+            f"count_where({_random_bool_formula(names, rng, 1, inside=True)})",
+            "random()",
+        ])
 
     if depth >= 2 or rng.random() < 0.4:
         return _pick(leaves, rng)
