@@ -123,7 +123,7 @@ def load_automaton(raw_aut: dict, raw_exp: dict) -> dict:
         "variables": copy.deepcopy(raw_aut.get("variables", [])),
         "neighborhood": copy.deepcopy(raw_aut["neighborhood"]),
         "rules": copy.deepcopy(raw_aut["rules"]),
-        # agent fields (Phase 3), copied as they are; Person 4 finalizes their details
+        # agent fields (kind "agents"), also translated below
         "agent_types": copy.deepcopy(raw_aut.get("agent_types", [])),
         "agent_order": raw_aut.get("agent_order", "fixed"),
         "agent_rules": copy.deepcopy(raw_aut.get("agent_rules", [])),
@@ -156,7 +156,93 @@ def load_automaton(raw_aut: dict, raw_exp: dict) -> dict:
     automaton["compiled_rules"] = []
     for rule in raw_aut["rules"]:
         automaton["compiled_rules"].append(_compile_rule(rule, automaton))
+
+    # 6. agents, translated
+    _load_agents(raw_aut, automaton)
     return automaton
+
+
+def _load_agents(raw_aut: dict, automaton: dict) -> None:
+    """Agent types and agent rules, with state names replaced by codes.
+
+    Agent types keep their names (an agent in the state is {"type": "ANT", ...});
+    agent_type_codes gives each type a number, used only for drawing.
+    """
+    codes = automaton["state_codes"]
+    automaton["agent_type_codes"] = {}
+    automaton["agent_symbols"] = {}
+    automaton["agent_colors"] = {}
+    automaton["agent_defaults"] = {}
+    automaton["can_enter"] = {}
+    for number, agent_type in enumerate(raw_aut.get("agent_types", [])):
+        name = agent_type["name"]
+        automaton["agent_type_codes"][name] = number
+        automaton["agent_symbols"][name] = agent_type["symbol"]
+        automaton["agent_colors"][name] = agent_type.get("color")
+        automaton["agent_defaults"][name] = dict(agent_type.get("attributes", {}))
+        if agent_type["can_enter"] == "*":
+            automaton["can_enter"][name] = list(codes.values())
+        else:
+            automaton["can_enter"][name] = [codes[state] for state in agent_type["can_enter"]]
+
+    automaton["compiled_agent_rules"] = []
+    for rule in raw_aut.get("agent_rules", []):
+        compiled = {"agent": rule["agent"], "when": None, "do": _compile_actions(rule["do"], codes)}
+        if "when" in rule:
+            compiled["when"] = _compile_agent_condition(rule["when"], codes, automaton["parameters"])
+        automaton["compiled_agent_rules"].append(compiled)
+
+
+def _state_codes(value, codes: dict):
+    """One state name -> its code; a list of names -> a list of codes."""
+    if isinstance(value, list):
+        return [codes[name] for name in value]
+    return codes[value]
+
+
+def _compile_agent_condition(condition: dict, codes: dict, parameters: dict) -> dict:
+    """{"cell": "WHITE"} -> {"cell": [0]}; {"ahead": "free"} stays; near min/max -> numbers."""
+    if "cell" in condition:
+        return {"cell": _as_list(_state_codes(condition["cell"], codes))}
+    if "ahead" in condition:
+        if condition["ahead"] == "free":
+            return {"ahead": "free"}
+        return {"ahead": _as_list(_state_codes(condition["ahead"], codes))}
+    if "near" in condition:
+        compiled = {"near": condition["near"]}
+        for key in ("min", "max"):
+            if key in condition:
+                compiled[key] = int(_number(condition[key], parameters))
+        return compiled
+    if "all" in condition or "any" in condition:
+        key = "all" if "all" in condition else "any"
+        return {key: [_compile_agent_condition(part, codes, parameters) for part in condition[key]]}
+    if "not" in condition:
+        return {"not": _compile_agent_condition(condition["not"], codes, parameters)}
+    return {"expr": condition["expr"]}
+
+
+def _compile_actions(actions: list, codes: dict) -> list:
+    """The actions of a rule; only set_cell has a state name to translate."""
+    compiled = []
+    for action in actions:
+        action = copy.deepcopy(action)
+        if "set_cell" in action:
+            action["set_cell"] = codes[action["set_cell"]]
+        if action.get("move") == "forward" and "steps" not in action:
+            action["steps"] = "1"
+        if "first_of" in action:
+            options = []
+            for option in action["first_of"]:
+                # every option becomes a list of actions
+                options.append(_compile_actions(option if isinstance(option, list) else [option], codes))
+            action["first_of"] = options
+        compiled.append(action)
+    return compiled
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else [value]
 
 
 def _load_world(raw_world: dict, automaton: dict) -> dict:

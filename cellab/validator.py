@@ -1,5 +1,8 @@
 """Checks whether automaton and experiment files are correct (contract 5.1 and 5.5).
 
+Agent automata (kind "agents") get extra sense checks: agent types, agent rules
+and the initial agents of the experiment.
+
 Two kinds of checks, in this order:
   1. FORM  - is every field there, with the right type?  (the JSON Schemas in schema/)
   2. SENSE - does the content make sense?                 (the functions in this file)
@@ -21,8 +24,16 @@ import json
 
 from jsonschema import Draft202012Validator
 
-from cellab.conventions import NEIGHBOR_OFFSETS, PROJECT_ROOT, json_pointer, merge_parameters
-from cellab.expressions import ExpressionError, parse_expression, rule_formulas, uses_random
+from cellab.conventions import DIRECTIONS, NEIGHBOR_OFFSETS, PROJECT_ROOT, json_pointer, merge_parameters
+from cellab.expressions import (
+    ExpressionError,
+    agent_actions,
+    agent_rule_formulas,
+    agent_rule_random_parts,
+    parse_expression,
+    rule_formulas,
+    uses_random,
+)
 
 SCHEMA_DIR = PROJECT_ROOT / "schema"
 
@@ -42,6 +53,10 @@ def validate_automaton(raw_aut) -> list:
     issues += _check_rules(raw_aut)
     issues += _check_values(raw_aut, raw_aut.get("parameters", {}), None)
     issues += _check_unreachable_rules(raw_aut)
+    if raw_aut["kind"] == "agents":
+        issues += _check_agent_types(raw_aut)
+        issues += _check_agent_rules(raw_aut)
+        issues += _check_agent_values(raw_aut, raw_aut.get("parameters", {}), None)
     issues += _check_unused(raw_aut)
     return issues
 
@@ -56,6 +71,7 @@ def validate_experiment(raw_exp, raw_aut: dict) -> list:
     issues += _check_world(raw_exp, raw_aut)
     issues += _check_initial_cells(raw_exp, raw_aut)
     issues += _check_initial_values(raw_exp, raw_aut)
+    issues += _check_initial_agents(raw_exp, raw_aut)
     issues += _check_seed(raw_exp, raw_aut)
     return issues
 
@@ -449,16 +465,16 @@ def _always_wins_before(earlier: dict, rule: dict, states: list, parameters: dic
 
 
 def _check_unused(raw_aut: dict) -> list:
-    """Warnings for states and parameters that no rule mentions."""
+    """Warnings for states and parameters that no rule mentions (cell rules or agent rules)."""
     issues = []
     used = _collect_used_names(raw_aut)
+    if raw_aut["kind"] == "agents":
+        _collect_agent_names(raw_aut, used)
 
-    # Agent automata also use states in agent_rules; those are checked in Phase 3.
-    if raw_aut["kind"] == "cells":
-        for index, name in enumerate(_names(raw_aut["states"])):
-            if name not in used["states"]:
-                message = f"State '{name}' is not used by any rule."
-                issues.append(make_issue("UNUSED_STATE", ["states", index], message, level="warning"))
+    for index, name in enumerate(_names(raw_aut["states"])):
+        if name not in used["states"]:
+            message = f"State '{name}' is not used by any rule."
+            issues.append(make_issue("UNUSED_STATE", ["states", index], message, level="warning"))
 
     for name in raw_aut.get("parameters", {}):
         if name not in used["parameters"]:
@@ -495,15 +511,268 @@ def _collect_used_names(raw_aut: dict) -> dict:
     return used
 
 
-def _add_formula_names(used: dict, text: str, raw_aut: dict) -> None:
-    """The states and parameters a formula really uses (a broken formula is reported elsewhere)."""
+def _add_formula_names(used: dict, text: str, raw_aut: dict, agent_type=None) -> None:
+    """The states and parameters a formula really uses (a broken formula is reported elsewhere).
+    agent_type: the agent type dict, for a formula of an agent rule."""
+    variables = _names(raw_aut.get("variables", []))
+    agent_types = None
+    if agent_type is not None:
+        variables = _number_attributes(agent_type)
+        agent_types = _names(raw_aut["agent_types"])
     try:
-        formula = parse_expression(text, _names(raw_aut["states"]), _names(raw_aut.get("variables", [])),
-                                   raw_aut.get("parameters", {}))
+        formula = parse_expression(text, _names(raw_aut["states"]), variables,
+                                   raw_aut.get("parameters", {}), agent_types=agent_types)
     except ExpressionError:
         return
     used["states"].extend(formula["states"])
     used["parameters"].extend(formula["parameters"])
+
+
+def _collect_agent_names(raw_aut: dict, used: dict) -> None:
+    """Add what the agent types and agent rules mention to `used`."""
+    # Every state matters to an agent type that has a can_enter list: it is either a cell
+    # it may walk on, or an obstacle (for example ROCK in Falling Sand).
+    states = _names(raw_aut["states"])
+    for agent_type in raw_aut["agent_types"]:
+        if agent_type["can_enter"] != "*":
+            used["states"].extend(states)
+
+    types = _types_by_name(raw_aut)
+    for rule in raw_aut["agent_rules"]:
+        for condition, _path in _rule_conditions(rule, []):
+            for key in ("cell", "ahead"):
+                if key in condition:
+                    value = condition[key]
+                    used["states"].extend(value if isinstance(value, list) else [value])
+            if "near" in condition:
+                used["parameters"].extend(_parameter_names([condition.get("min"), condition.get("max")]))
+        for action in agent_actions(rule["do"]):
+            if "set_cell" in action:
+                used["states"].append(action["set_cell"])
+        agent_type = types.get(rule["agent"])
+        if agent_type is not None:
+            for text, _expected in agent_rule_formulas(rule):
+                _add_formula_names(used, text, raw_aut, agent_type)
+
+
+# =====================================================================
+# 2. SENSE: agents (kind "agents")
+# =====================================================================
+
+def _types_by_name(raw_aut: dict) -> dict:
+    """{"ANT": {...the agent type...}}; with duplicate names, the first one."""
+    types = {}
+    for agent_type in raw_aut.get("agent_types", []):
+        types.setdefault(agent_type["name"], agent_type)
+    return types
+
+
+def _number_attributes(agent_type: dict) -> list:
+    """The attributes a formula may use: all of them except "direction" (a text)."""
+    names = []
+    for name in agent_type.get("attributes", {}):
+        if name != "direction":
+            names.append(name)
+    return names
+
+
+def _check_attribute_value(name: str, value, path: list) -> list:
+    """"direction" is one of the 8 directions; every other attribute is a number."""
+    if name == "direction":
+        if value not in DIRECTIONS:
+            message = f"'direction' must be one of {', '.join(DIRECTIONS)}, not {value!r}."
+            return [make_issue("BAD_ATTRIBUTE", path, message)]
+        return []
+    if isinstance(value, str):
+        message = f"Attribute '{name}' must be a number (only 'direction' is a text), not {value!r}."
+        return [make_issue("BAD_ATTRIBUTE", path, message)]
+    return []
+
+
+def _check_agent_types(raw_aut: dict) -> list:
+    """Agent types: unique names and symbols (also different from the states'), known states in
+    can_enter, attributes with sensible values."""
+    issues = []
+    states = _names(raw_aut["states"])
+    state_symbols = []
+    for state in raw_aut["states"]:
+        state_symbols.append(state["symbol"])
+    parameters = raw_aut.get("parameters", {})
+    seen_names = []
+    seen_symbols = []
+
+    for index, agent_type in enumerate(raw_aut["agent_types"]):
+        path = ["agent_types", index]
+        name = agent_type["name"]
+        symbol = agent_type["symbol"]
+
+        if name in seen_names:
+            issues.append(make_issue("DUPLICATE_NAME", path + ["name"],
+                                     f"Agent type name '{name}' is used more than once."))
+        if name in states:
+            issues.append(make_issue("NAME_CONFLICT", path + ["name"],
+                                     f"'{name}' is both a state and an agent type."))
+        if len(symbol) != 1:
+            issues.append(make_issue("BAD_SYMBOL", path + ["symbol"],
+                                     f"Symbol '{symbol}' of agent type '{name}' must be exactly one character."))
+        elif symbol in seen_symbols or symbol in state_symbols:
+            issues.append(make_issue("DUPLICATE_SYMBOL", path + ["symbol"],
+                                     f"Symbol '{symbol}' is already used by a state or another agent type."))
+        seen_names.append(name)
+        seen_symbols.append(symbol)
+
+        if agent_type["can_enter"] != "*":
+            for position, state in enumerate(agent_type["can_enter"]):
+                issues += _unknown_state(state, path + ["can_enter", position], states)
+
+        for attribute, value in agent_type.get("attributes", {}).items():
+            issues += _check_attribute_value(attribute, value, path + ["attributes", attribute])
+            if attribute in parameters:
+                issues.append(make_issue("NAME_CONFLICT", path + ["attributes", attribute],
+                                         f"'{attribute}' is both an attribute and a parameter."))
+    return issues
+
+
+def _check_agent_rules(raw_aut: dict) -> list:
+    """Every name used in an agent rule must exist; formulas must be correct."""
+    issues = []
+    types = _types_by_name(raw_aut)
+    names = {
+        "states": _names(raw_aut["states"]),
+        "parameters": raw_aut.get("parameters", {}),
+        "agent_types": list(types),
+    }
+
+    for index, rule in enumerate(raw_aut["agent_rules"]):
+        path = ["agent_rules", index]
+        if rule["agent"] not in types:
+            message = f"Agent type '{rule['agent']}' is not defined{_defined_list(list(types))}."
+            issues.append(make_issue("UNKNOWN_AGENT_TYPE", path + ["agent"], message))
+            continue
+        agent_type = types[rule["agent"]]
+        rule_names = dict(names, variables=_number_attributes(agent_type), type=agent_type, types=types)
+
+        for condition, condition_path in _rule_conditions(rule, path):
+            issues += _check_agent_condition(condition, condition_path, rule_names)
+        issues += _check_agent_actions(rule["do"], path + ["do"], rule_names)
+    return issues
+
+
+def _check_agent_condition(condition: dict, path: list, names: dict) -> list:
+    issues = []
+    for key in ("cell", "ahead"):
+        if key in condition:
+            value = condition[key]
+            if key == "ahead" and value == "free":
+                continue
+            if isinstance(value, list):
+                for position, state in enumerate(value):
+                    issues += _unknown_state(state, path + [key, position], names["states"])
+            else:
+                issues += _unknown_state(value, path + [key], names["states"])
+    if "ahead" in condition:
+        issues += _need_direction(names["type"], path, "'ahead'")
+    if "near" in condition:
+        issues += _unknown_agent_type(condition["near"], path + ["near"], names["agent_types"])
+        for key in ("min", "max"):
+            if key in condition:
+                issues += _unknown_parameter(condition[key], path + [key], names["parameters"])
+    if "expr" in condition:
+        issues += _check_agent_formula(condition["expr"], "bool", path + ["expr"], names)
+    return issues
+
+
+def _check_agent_actions(actions: list, path: list, names: dict) -> list:
+    issues = []
+    for position, action in enumerate(actions):
+        issues += _check_agent_action(action, path + [position], names)
+    return issues
+
+
+def _check_agent_action(action: dict, here: list, names: dict) -> list:
+    """One action. An option of first_of is one action or a list of actions."""
+    issues = []
+    agent_type = names["type"]
+    if "first_of" in action:
+        for option_index, option in enumerate(action["first_of"]):
+            option_path = here + ["first_of", option_index]
+            if isinstance(option, list):
+                issues += _check_agent_actions(option, option_path, names)
+            else:
+                issues += _check_agent_action(option, option_path, names)
+        return issues
+
+    if "turn" in action:
+        issues += _need_direction(agent_type, here, "'turn'")
+    if action.get("move") == "forward":
+        issues += _need_direction(agent_type, here, "'move: forward'")
+    if "steps" in action:
+        issues += _check_agent_formula(action["steps"], "number", here + ["steps"], names)
+    if "target" in action:
+        issues += _unknown_agent_type(action["target"], here + ["target"], names["agent_types"])
+    if "set_cell" in action:
+        issues += _unknown_state(action["set_cell"], here + ["set_cell"], names["states"])
+    for attribute, text in action.get("set", {}).items():
+        issues += _check_set_attribute(attribute, agent_type, here + ["set", attribute])
+        issues += _check_agent_formula(text, "number", here + ["set", attribute], names)
+    if "eat" in action:
+        issues += _unknown_agent_type(action["eat"], here + ["eat"], names["agent_types"])
+    if "spawn" in action:
+        issues += _check_spawn(action, here, names)
+    return issues
+
+
+def _check_spawn(action: dict, path: list, names: dict) -> list:
+    """The new agent's type must exist; its attributes are computed with the parent's names."""
+    issues = _unknown_agent_type(action["spawn"], path + ["spawn"], names["agent_types"])
+    child = names["types"].get(action["spawn"])
+    for attribute, text in action.get("attributes", {}).items():
+        if child is not None:
+            issues += _check_set_attribute(attribute, child, path + ["attributes", attribute])
+        issues += _check_agent_formula(text, "number", path + ["attributes", attribute], names)
+    return issues
+
+
+def _check_set_attribute(attribute: str, agent_type: dict, path: list) -> list:
+    """Only declared number attributes can be set; the direction changes with 'turn'."""
+    if attribute == "direction":
+        return [make_issue("BAD_ATTRIBUTE", path, "'direction' is changed with 'turn', not with a formula.")]
+    return _unknown_variable(attribute, path, _number_attributes(agent_type))
+
+
+def _need_direction(agent_type: dict, path: list, what: str) -> list:
+    if "direction" in agent_type.get("attributes", {}):
+        return []
+    message = f"{what} needs a 'direction' attribute, but agent type '{agent_type['name']}' has none."
+    return [make_issue("BAD_ATTRIBUTE", path, message)]
+
+
+def _unknown_agent_type(name: str, path: list, agent_types: list) -> list:
+    if name in agent_types:
+        return []
+    message = f"Agent type '{name}' is not defined{_defined_list(agent_types)}."
+    return [make_issue("UNKNOWN_AGENT_TYPE", path, message)]
+
+
+def _check_agent_formula(text: str, expected: str, path: list, names: dict) -> list:
+    """Like _check_formula, for an agent: names are its number attributes and the parameters."""
+    try:
+        parse_expression(text, names["states"], names["variables"], names["parameters"], expected,
+                         agent_types=names["agent_types"])
+    except ExpressionError as error:
+        return [make_issue(error.code, path, error.message)]
+    return []
+
+
+def _check_agent_values(raw_aut: dict, parameters: dict, overrides) -> list:
+    """near min/max must be possible numbers of neighbors (like count, see _check_values)."""
+    issues = []
+    neighbor_count = len(NEIGHBOR_OFFSETS[raw_aut["neighborhood"]["type"]])
+    for index, rule in enumerate(raw_aut["agent_rules"]):
+        for condition, path in _rule_conditions(rule, ["agent_rules", index]):
+            if "near" in condition:
+                _check_count_values(issues, condition, path, parameters, neighbor_count, overrides)
+    return issues
 
 
 # =====================================================================
@@ -522,6 +791,8 @@ def _check_parameter_overrides(raw_exp: dict, raw_aut: dict) -> list:
             issues.append(make_issue("UNKNOWN_PARAMETER", ["parameters", name], message))
 
     issues += _check_values(raw_aut, merge_parameters(raw_aut, raw_exp), overrides)
+    if raw_aut["kind"] == "agents":
+        issues += _check_agent_values(raw_aut, merge_parameters(raw_aut, raw_exp), overrides)
     return issues
 
 
@@ -662,6 +933,51 @@ def _check_points(points: list, path: list, rows: int, cols: int) -> list:
     return issues
 
 
+def _check_initial_agents(raw_exp: dict, raw_aut: dict) -> list:
+    """Initial agents: known types and attributes, inside the world, one agent per cell."""
+    spec = raw_exp["initial_state"].get("agents")
+    if spec is None:
+        return []
+    path = ["initial_state", "agents"]
+    types = _types_by_name(raw_aut)
+    rows = raw_exp["world"]["rows"]
+    cols = raw_exp["world"]["cols"]
+    issues = []
+
+    if spec["mode"] == "random":
+        total = 0
+        for name, count in spec["counts"].items():
+            issues += _unknown_agent_type(name, path + ["counts", name], list(types))
+            total += count
+        if total > rows * cols:
+            message = f"{total} agents do not fit in a {rows}x{cols} world."
+            issues.append(make_issue("AGENT_PLACEMENT", path + ["counts"], message))
+        return issues
+
+    taken = {}
+    for index, agent in enumerate(spec["agents"]):
+        here = path + ["agents", index]
+        issues += _unknown_agent_type(agent["type"], here + ["type"], list(types))
+        row, col = agent["position"]
+        if not (0 <= row < rows and 0 <= col < cols):
+            message = f"Position [{row}, {col}] is outside the {rows}x{cols} world."
+            issues.append(make_issue("OUT_OF_BOUNDS", here + ["position"], message))
+        elif (row, col) in taken:
+            message = f"Agents {taken[(row, col)]} and {index} are both at [{row}, {col}]; a cell holds one agent."
+            issues.append(make_issue("AGENT_PLACEMENT", here + ["position"], message))
+        else:
+            taken[(row, col)] = index
+
+        agent_type = types.get(agent["type"])
+        if agent_type is None:
+            continue
+        declared = list(agent_type.get("attributes", {}))
+        for attribute, value in agent.get("attributes", {}).items():
+            issues += _unknown_variable(attribute, here + ["attributes", attribute], declared)
+            issues += _check_attribute_value(attribute, value, here + ["attributes", attribute])
+    return issues
+
+
 def _check_seed(raw_exp: dict, raw_aut: dict) -> list:
     """Anything random needs a seed, so the experiment can be repeated exactly."""
     if "seed" in raw_exp:
@@ -679,8 +995,16 @@ def _check_seed(raw_exp: dict, raw_aut: dict) -> list:
     for index, rule in enumerate(raw_aut["rules"]):
         reasons += _random_parts_of_rule(index, rule, parameters)
 
+    agents = raw_exp["initial_state"].get("agents")
+    if agents is not None and agents["mode"] == "random":
+        reasons.append("the initial agents are placed at random")
+
     if raw_aut.get("agent_order") == "random":
         reasons.append("agents act in random order")
+
+    for index, rule in enumerate(raw_aut.get("agent_rules", [])):
+        for reason in agent_rule_random_parts(rule):
+            reasons.append(f"agent rule {index}: {reason}")
 
     if len(reasons) == 0:
         return []
