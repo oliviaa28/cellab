@@ -23,6 +23,14 @@ NEIGHBOR_OFFSETS = {
     "1d": [(0, -1), (0, 1)],
 }
 
+# The 8 directions of an agent, clockwise from north, with their (row change, column change).
+# Turning right is one quarter (2 places) clockwise; turning left is 2 places back.
+DIRECTIONS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+DIRECTION_OFFSETS = {
+    "N": (-1, 0), "NE": (-1, 1), "E": (0, 1), "SE": (1, 1),
+    "S": (1, 0), "SW": (1, -1), "W": (0, -1), "NW": (-1, -1),
+}
+
 
 def json_pointer(path) -> str:
     """Turn a path like ["rules", 2, "when"] into the JSON Pointer "/rules/2/when".

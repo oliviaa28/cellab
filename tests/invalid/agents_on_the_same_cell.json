@@ -1,0 +1,47 @@
+{
+  "description": "Two initial agents are on the same cell.",
+  "expect": {
+    "file": "experiment",
+    "code": "AGENT_PLACEMENT",
+    "where": "/initial_state/agents/agents/1/position"
+  },
+  "automaton": "automata/langtons_ant.json",
+  "experiment": {
+    "format_version": "2.0",
+    "automaton": "automata/langtons_ant.json",
+    "world": {
+      "rows": 5,
+      "cols": 5,
+      "boundary": "toroidal"
+    },
+    "initial_state": {
+      "cells": {
+        "mode": "fill",
+        "state": "WHITE"
+      },
+      "agents": {
+        "mode": "list",
+        "agents": [
+          {
+            "type": "ANT",
+            "position": [
+              1,
+              1
+            ]
+          },
+          {
+            "type": "ANT",
+            "position": [
+              1,
+              1
+            ]
+          }
+        ]
+      }
+    },
+    "generations": 5,
+    "storage": {
+      "mode": "all"
+    }
+  }
+}

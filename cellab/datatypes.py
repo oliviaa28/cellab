@@ -40,6 +40,13 @@ class World(TypedDict):
     outside_values: dict[str, float]  # variable name -> value outside the grid
 
 
+class CompiledAgentRule(TypedDict):
+    agent: str                      # the agent type the rule is for
+    when: dict[str, Any] | None     # cell/ahead: lists of state codes; near: min/max as numbers
+    do: list[dict[str, Any]]        # actions; set_cell is a state code, every first_of option
+                                    # is a list of actions, move forward always has "steps"
+
+
 class LoadedAutomaton(TypedDict):
     # fields copied from the JSON file (missing optional ones become empty)
     format_version: str
@@ -63,10 +70,16 @@ class LoadedAutomaton(TypedDict):
     world: World
     compiled_rules: list[CompiledRule]
 
-    # agent fields, copied as they are (Phase 3: details finalized by Person 4)
-    agent_types: list[dict[str, Any]]   # [] for kind "cells"
-    agent_order: str                    # "fixed" if missing
-    agent_rules: list[dict[str, Any]]   # [] for kind "cells"
+    # agent fields ([] / {} for kind "cells")
+    agent_types: list[dict[str, Any]]   # original list
+    agent_order: str                    # "fixed", "random" or "bottom_up"; "fixed" if missing
+    agent_rules: list[dict[str, Any]]   # original rules, kept for error messages
+    agent_type_codes: dict[str, int]    # {"SHEEP": 0, "WOLF": 1}, used for drawing
+    agent_symbols: dict[str, str]       # {"SHEEP": "s", "WOLF": "w"}
+    agent_colors: dict[str, str | None]
+    agent_defaults: dict[str, dict[str, Any]]  # type -> default attributes
+    can_enter: dict[str, list[int]]     # type -> state codes it may stand on
+    compiled_agent_rules: list[CompiledAgentRule]
 
 
 # ---------- loaded experiment (6.6) ----------
@@ -86,18 +99,19 @@ class LoadedExperiment(TypedDict):
 # ---------- state (5.3) ----------
 
 class Agent(TypedDict):
-    id: int                         # unique in the whole experiment
+    id: int                         # unique in the whole experiment (never reused)
     type: str
     row: int
     col: int
-    attributes: dict[str, Any]
+    attributes: dict[str, Any]      # numbers; "direction" is "N", "NE", ... "NW"
 
 
 class State(TypedDict):
     cells: np.ndarray               # integers, rows x cols: the state code of each cell
     values: dict[str, np.ndarray]   # variable name -> matrix of values; {} if none
-    agents: list[Agent]             # [] if none
+    agents: list[Agent]             # [] if none, sorted by id
     generation: int
+    next_agent_id: int              # the id the next new agent gets (kind "agents" only)
 
 
 # ---------- result of loader.load_files ----------

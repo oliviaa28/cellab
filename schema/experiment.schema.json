@@ -87,8 +87,7 @@
           }
         },
         "agents": {
-          "$comment": "Phase 3: details are finalized by Person 4.",
-          "type": "object"
+          "$ref": "#/$defs/initial_agents"
         }
       }
     },
@@ -421,6 +420,79 @@
       "minItems": 2,
       "maxItems": 2,
       "$comment": "[row, col]"
+    },
+    "initial_agents": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "mode": {
+              "const": "list"
+            },
+            "agents": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "position"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "position": {
+                    "$ref": "#/$defs/position"
+                  },
+                  "attributes": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "oneOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "mode",
+            "agents"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "mode": {
+              "const": "random"
+            },
+            "counts": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "required": [
+            "mode",
+            "counts"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

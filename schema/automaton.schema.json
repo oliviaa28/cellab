@@ -114,11 +114,60 @@
       "$comment": "May be empty for agent automata (for example Langton's Ant)."
     },
     "agent_types": {
-      "$comment": "Phase 3: details are finalized by Person 4.",
-      "type": "array"
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "symbol",
+          "can_enter"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          },
+          "can_enter": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "$comment": "Numbers, except 'direction', which is one of N, NE, E, SE, S, SW, W, NW."
+          }
+        }
+      }
     },
     "agent_order": {
-      "$comment": "Phase 3.",
       "enum": [
         "fixed",
         "random",
@@ -126,8 +175,10 @@
       ]
     },
     "agent_rules": {
-      "$comment": "Phase 3.",
-      "type": "array"
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/agent_rule"
+      }
     }
   },
   "$defs": {
@@ -396,6 +447,531 @@
           "minLength": 1
         }
       }
+    },
+    "agent_rule": {
+      "type": "object",
+      "required": [
+        "agent",
+        "do"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "$ref": "#/$defs/agent_condition"
+        },
+        "do": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/agent_action"
+          }
+        }
+      }
+    },
+    "agent_condition": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "cell"
+          ]
+        },
+        {
+          "required": [
+            "ahead"
+          ]
+        },
+        {
+          "required": [
+            "near"
+          ]
+        },
+        {
+          "required": [
+            "expr"
+          ]
+        },
+        {
+          "required": [
+            "all"
+          ]
+        },
+        {
+          "required": [
+            "any"
+          ]
+        },
+        {
+          "required": [
+            "not"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "cell"
+            ]
+          },
+          "then": {
+            "properties": {
+              "cell": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "ahead"
+            ]
+          },
+          "then": {
+            "properties": {
+              "ahead": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "near"
+            ]
+          },
+          "then": {
+            "properties": {
+              "near": {
+                "type": "string",
+                "minLength": 1
+              },
+              "min": {
+                "$ref": "#/$defs/count_bound"
+              },
+              "max": {
+                "$ref": "#/$defs/count_bound"
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "min"
+                ]
+              },
+              {
+                "required": [
+                  "max"
+                ]
+              }
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "expr"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expr": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "all"
+            ]
+          },
+          "then": {
+            "properties": {
+              "all": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/agent_condition"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "any"
+            ]
+          },
+          "then": {
+            "properties": {
+              "any": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/agent_condition"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "not"
+            ]
+          },
+          "then": {
+            "properties": {
+              "not": {
+                "$ref": "#/$defs/agent_condition"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ],
+      "$comment": "ahead: \"free\", a state or a list of states."
+    },
+    "agent_action": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "turn"
+          ]
+        },
+        {
+          "required": [
+            "move"
+          ]
+        },
+        {
+          "required": [
+            "set_cell"
+          ]
+        },
+        {
+          "required": [
+            "set"
+          ]
+        },
+        {
+          "required": [
+            "eat"
+          ]
+        },
+        {
+          "required": [
+            "spawn"
+          ]
+        },
+        {
+          "required": [
+            "die"
+          ]
+        },
+        {
+          "required": [
+            "first_of"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "turn"
+            ]
+          },
+          "then": {
+            "properties": {
+              "turn": {
+                "enum": [
+                  "left",
+                  "right",
+                  "back"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "move"
+            ]
+          },
+          "then": {
+            "properties": {
+              "move": {
+                "enum": [
+                  "forward",
+                  "random_free",
+                  "anywhere",
+                  "toward",
+                  "N",
+                  "NE",
+                  "E",
+                  "SE",
+                  "S",
+                  "SW",
+                  "W",
+                  "NW"
+                ]
+              },
+              "steps": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "steps"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "move": {
+                      "const": "forward"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "move": {
+                      "const": "toward"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "target"
+                  ]
+                },
+                "else": {
+                  "not": {
+                    "required": [
+                      "target"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "set_cell"
+            ]
+          },
+          "then": {
+            "properties": {
+              "set_cell": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "set"
+            ]
+          },
+          "then": {
+            "properties": {
+              "set": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "eat"
+            ]
+          },
+          "then": {
+            "properties": {
+              "eat": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "spawn"
+            ]
+          },
+          "then": {
+            "properties": {
+              "spawn": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attributes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "die"
+            ]
+          },
+          "then": {
+            "properties": {
+              "die": {
+                "const": true
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "first_of"
+            ]
+          },
+          "then": {
+            "properties": {
+              "first_of": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/agent_action"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "$ref": "#/$defs/agent_action"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "agents"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "agent_types",
+          "agent_rules"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "agent_types"
+              ]
+            },
+            {
+              "required": [
+                "agent_rules"
+              ]
+            },
+            {
+              "required": [
+                "agent_order"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
 }

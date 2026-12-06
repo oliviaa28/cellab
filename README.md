@@ -3,6 +3,9 @@
 Sistem pentru automate celulare: utilizatorul descrie un automat (lumea ca matrice, tipurile de celule,
 regulile de evolutie), sistemul il valideaza, construieste starea initiala, simuleaza N generatii,
 le afiseaza si le salveaza, iar o simulare salvata poate fi reluata exact de unde a ramas.
+Celulele pot avea valori numerice (de ex. nisip, caldura), regulile pot folosi formule,
+iar automatele pot avea agenti care se misca pe grila (furnici, oi, lupi, masini).
+La final, sistemul raspunde la 5 intrebari despre simulare (vezi mai jos).
 
 Automatele si experimentele sunt descrise in fisiere JSON (formatul 2.0), nu in cod.
 Codul nu contine nimic specific unui anumit automat.
@@ -28,6 +31,9 @@ Rularea unui experiment:
 python demo.py                                         # Forest Fire, starea initiala din enunt
 python demo.py experiments/rule_30_center.json
 python demo.py experiments/brians_brain_random.json
+python demo.py experiments/sandpile_center.json
+python demo.py experiments/langtons_ant_center.json
+python demo.py experiments/predator_prey_random.json
 ```
 
 Demo-ul:
@@ -37,7 +43,8 @@ Demo-ul:
 4. afiseaza fiecare generatie salvata (numarul de celule pe stare si grila, daca e mica);
 5. salveaza rularea completa in `runs/<nume>_<data>_<nr>/`;
 6. face testul de recuperare: N pasi + salvare + reincarcare + M pasi == N + M pasi dintr-o data;
-7. deseneaza generatiile (salvate si in `evolution.png` din folderul rularii).
+7. raspunde la cele 5 intrebari;
+8. deseneaza generatiile (salvate si in `evolution.png` din folderul rularii); agentii apar ca puncte colorate.
 
 Reluarea unei rulari salvate (continua cu acelasi generator aleator, deci rezultatul e identic
 cu o rulare neintrerupta):
@@ -52,6 +59,12 @@ Teste:
 python -m pytest
 ```
 
+Viteza motoarelor (milisecunde pe generatie, pentru fiecare experiment):
+
+```powershell
+python benchmark.py
+```
+
 ## Ce contine o rulare salvata
 
 | Fisier | Continut |
@@ -60,7 +73,8 @@ python -m pytest
 | `experiment.json` | copia experimentului |
 | `generations.npz` | generatiile pastrate (dupa `storage`) |
 | `last_state.npz` | ultima stare (mereu) |
-| `meta.json` | versiunea formatului, data, ultima generatie, generatiile pastrate, starea completa a generatorului aleator |
+| `meta.json` | versiunea formatului, data, ultima generatie, generatiile pastrate, starea completa a generatorului aleator, amprentele starilor |
+| `agents.json` | doar la automatele cu agenti: agentii fiecarei generatii pastrate si ai ultimei stari, `next_agent_id` |
 
 ## Structura proiectului
 
@@ -69,16 +83,20 @@ automata/       automatele (JSON 2.0)
 experiments/    experimentele (JSON 2.0)
 schema/         schemele JSON pentru automat si experiment
 cellab/         pachetul Python
-  conventions.py      conventii comune (ordinea vecinilor, radacina proiectului)
+  conventions.py      conventii comune (ordinea vecinilor, directiile, radacina proiectului)
   datatypes.py        forma datelor dupa incarcare
   validator.py        verificarea fisierelor (forma + sens)
   loader.py           incarcarea fisierelor valide
-  engine_cells.py     motorul de reguli (vectorizat, NumPy)
+  expressions.py      formulele: citire sigura (fara eval) si calcul
+  engine_cells.py     motorul de reguli pentru celule (vectorizat, NumPy)
+  engine_agents.py    motorul pentru agenti (agent cu agent, apoi regulile de celule)
   reference_engine.py motorul de referinta (celula cu celula), pentru verificare
-  initial_state.py    starea initiala
+  initial_state.py    starea initiala (celule, valori, agenti)
   simulation.py       simularea (pas cu pas / N generatii)
-  storage.py          salvare si reincarcare
+  storage.py          salvare, reincarcare, amprente
+  questions.py        cele 5 intrebari
   random_automata.py  automate aleatoare (teste si set de date)
+docs/           agents.md: formatul pentru agenti, in detaliu
 tests/          teste; tests/invalid/ = fisiere gresite intentionat, cu eroarea asteptata
 runs/           rulari salvate (nu intra in git)
 ```
@@ -118,8 +136,39 @@ Automat:
   - `{"count": ["I1", "I2", "I3"], "min": 2}` — numarul de vecini aflati in oricare din stari;
   - `{"pattern": ["ON", "OFF", "OFF"]}` — doar 1D: [stanga, celula, dreapta];
   - `{"all": [...]}`, `{"any": [...]}`, `{"not": ...}` — combinatii.
-- `parameters`: valori numerice cu nume, folosite in `min`, `max`, `in`, `probability`;
+  - `{"expr": "count(B) > count(A)"}` — o formula (vezi mai jos).
+- `probability`: regula se aplica doar cu aceasta probabilitate (numar sau parametru).
+- `parameters`: valori numerice cu nume, folosite in `min`, `max`, `in`, `probability` si in formule;
   un experiment le poate suprascrie.
+- `variables`: valori numerice ale fiecarei celule (`int` sau `float`, cu o valoare initiala),
+  schimbate de `set`:
+
+```json
+"variables": [{"name": "grains", "type": "int", "default": 0}],
+"rules": [
+  {"from": "*", "set": {"grains": "grains - 4 * (grains >= 4) + count_where(grains >= 4)"}}
+]
+```
+
+### Formule
+
+Formulele sunt texte scurte, citite cu modulul `ast` si verificate element cu element;
+nu se ruleaza niciodata cu `eval`. Sunt permise:
+
+| Element | Exemplu |
+|---|---|
+| numere, variabile, parametri | `4`, `grains`, `p` |
+| aritmetica | `+ - * / // %` si paranteze |
+| comparatii si logica | `== != < <= > >=`, `and or not` |
+| `count(S)` | cati vecini sunt in starea `S` |
+| `count_where(c)` | cati vecini fac adevarata conditia `c` (numele inseamna valorile vecinului) |
+| `sum(x)`, `avg(x)`, `min(x)`, `max(x)` | peste valorile vecinilor |
+| `random()`, `abs(x)`, `floor(x)` | |
+
+O conditie (`expr`) trebuie sa dea adevarat/fals, o formula `set` un numar (`1 * (...)` transforma
+adevarat/fals in 1/0). Toate celulele se calculeaza din generatia anterioara, deodata (NumPy).
+O impartire la 0 e o eroare doar acolo unde rezultatul e folosit.
+Pentru agenti exista in plus `near(T)` si `gap()` (vezi `docs/agents.md`).
 
 Experiment:
 
@@ -140,7 +189,33 @@ Experiment:
 - Starea initiala: `fill`, `random` (proportii care dau 1), `manual` (grila din simboluri),
   `pattern` (un model pe un fundal, la o pozitie).
 - `storage`: `all`, `last` sau `every` (din k in k generatii).
+- `values` (optional): valorile initiale ale variabilelor: `constant` (cu `points` optionale),
+  `random` (intre `min` si `max`), `manual` (grila de numere).
+- `agents` (optional, la automatele cu agenti): `list` sau `random` (vezi `docs/agents.md`).
 - `seed` e obligatoriu daca ceva e aleator; aceeasi valoare da mereu aceeasi simulare.
+
+## Automate cu agenti
+
+Un automat cu `"kind": "agents"` are tipuri de agenti (`agent_types`), ordinea in care actioneaza
+(`agent_order`) si regulile lor (`agent_rules`): o conditie (`cell`, `ahead`, `near`, `expr`...)
+si o lista de actiuni (`turn`, `move`, `set_cell`, `set`, `eat`, `spawn`, `die`, `first_of`).
+La fiecare pas agentii actioneaza pe rand, apoi se aplica regulile de celule.
+Formatul complet: [docs/agents.md](docs/agents.md).
+
+## Cele 5 intrebari
+
+| Intrebare | Functia (`cellab/questions.py`) |
+|---|---|
+| Care e starea dupa N generatii? | `state_after` |
+| Cand devine sistemul stabil? | `when_stable` |
+| Apare vreodata o anumita configuratie? | `find_configuration` |
+| Cate celule de tipul X sunt dupa N generatii? | `count_after` |
+| Intra simularea intr-un ciclu? | `find_cycle` |
+
+Fiecare stare are o amprenta (blake2b pe celule, valori si agenti). Cand o amprenta se repeta,
+simularea a intrat intr-un ciclu, iar starea dupa N generatii se afla fara a simula toate cele N.
+Daca automatul foloseste noroc in timpul rularii (probabilitati, `random()`, ordine `random`,
+`random_free`...), raspunsurile despre cicluri si stabilitate sunt doar observate (`"certain": false`).
 
 ## Automate incluse
 
@@ -154,17 +229,20 @@ Experiment:
 | Traffic (Rule 184) | `traffic_184.json` | `traffic_184_road.json` | functioneaza |
 | Epidemie determinista | `epidemic.json` | `epidemic_center.json` | functioneaza |
 | Crystal Growth | `crystal_growth.json` | `crystal_growth_center.json`, `crystal_growth_at_least_one.json` | functioneaza |
-| Voter | `voter.json` | — | faza 2 (formule) |
-| Sandpile | `sandpile.json` | `sandpile_manual.json` | faza 2 (valori numerice) |
-| Diffusion | `diffusion.json` | `diffusion_point.json` | faza 2 (valori numerice) |
-| Langton's Ant | `langtons_ant.json` | `langtons_ant_center.json` | faza 3 (agenti) |
-| Falling Sand | `falling_sand.json` | — | faza 3 (agenti) |
-
-Automatele din faza 2 si 3 se valideaza si se incarca deja; demo-ul spune clar ca simularea lor
-nu e inca disponibila, in loc sa ruleze gresit.
+| Epidemie probabilista | `epidemic_stochastic.json` | `epidemic_stochastic_random.json` | functioneaza |
+| Voter | `voter.json` | `voter_random.json` | functioneaza (formule) |
+| Sandpile | `sandpile.json` | `sandpile_center.json`, `sandpile_manual.json` | functioneaza (valori numerice) |
+| Diffusion | `diffusion.json` | `diffusion_point.json` | functioneaza (valori numerice) |
+| Langton's Ant | `langtons_ant.json` | `langtons_ant_center.json` | functioneaza (agenti) |
+| Falling Sand | `falling_sand.json` | `falling_sand_pile.json` | functioneaza (agenti) |
+| Schelling | `schelling.json` | `schelling_random.json` | functioneaza (agenti) |
+| Predator-Prey | `predator_prey.json` | `predator_prey_random.json` | functioneaza (agenti) |
+| Ecosystem | `ecosystem.json` | `ecosystem_random.json` | functioneaza (agenti + reguli de celule) |
+| Traffic with Speeds | `traffic_speeds.json` | `traffic_speeds_road.json` | functioneaza (agenti) |
 
 ## Limite asumate
 
-Grile 1D sau 2D patrate, timp discret, vecinatate de raza 1, regulile depind doar de celula si vecinii ei
-din generatia anterioara. Nu sunt suportate: grile hexagonale sau grafuri, raza > 1, reguli care
-depind de generatii mai vechi, agenti care ocupa mai multe celule.
+Grile 1D sau 2D patrate, timp discret, vecinatate de raza 1, regulile de celule depind doar de celula
+si vecinii ei din generatia anterioara. Agentii actioneaza pe rand (nu toti deodata) si vad doar
+vecinatatea lor. Nu sunt suportate: grile hexagonale sau grafuri, raza > 1, reguli care
+depind de generatii mai vechi, agenti care ocupa mai multe celule sau mai multi agenti pe o celula.

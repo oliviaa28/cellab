@@ -1,0 +1,40 @@
+{
+  "description": "An initial agent is outside the world.",
+  "expect": {
+    "file": "experiment",
+    "code": "OUT_OF_BOUNDS",
+    "where": "/initial_state/agents/agents/0/position"
+  },
+  "automaton": "automata/langtons_ant.json",
+  "experiment": {
+    "format_version": "2.0",
+    "automaton": "automata/langtons_ant.json",
+    "world": {
+      "rows": 5,
+      "cols": 5,
+      "boundary": "toroidal"
+    },
+    "initial_state": {
+      "cells": {
+        "mode": "fill",
+        "state": "WHITE"
+      },
+      "agents": {
+        "mode": "list",
+        "agents": [
+          {
+            "type": "ANT",
+            "position": [
+              5,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    "generations": 5,
+    "storage": {
+      "mode": "all"
+    }
+  }
+}

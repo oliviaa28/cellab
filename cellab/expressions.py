@@ -13,17 +13,27 @@ Only these elements are accepted (section 5.6 of the plan):
     sum(x)  avg(x)  min(x)  max(x)        over the neighbors' values of x
     random()  abs(x)  floor(x)
 
+Formulas of agents (agent_rules) are read in "agent mode": the names are the agent's attributes
+and the parameters, and the formula is computed for one agent at a time. There:
+    count(S)                              how many cells around the agent are in state S
+    near(T)                               how many agents of type T are around the agent
+    gap()                                 how many free cells there are in front of the agent
+and the neighbor functions (count_where, sum, avg, min, max) are not allowed.
+
 The text is read once with the ast module and turned into small tuples, for example
     "grains >= 4"  ->  ("compare", [">="], [("var", "grains"), ("num", 4)])
 Anything not in the list above is refused. The text is never run with eval or exec.
 
 parse_expression    -> checks a formula, returns it ready to compute (or raises ExpressionError)
 evaluate_expression -> computes it for every cell at once, with NumPy matrices
+evaluate_for_agent  -> computes it for one agent, with plain numbers
 """
 
 from __future__ import annotations
 
 import ast
+import math
+import operator
 from functools import lru_cache
 
 import numpy as np
@@ -32,7 +42,9 @@ import numpy as np
 NEIGHBOR_FUNCTIONS = ["count_where", "sum", "avg", "min", "max"]
 # Functions on the current cell.
 CELL_FUNCTIONS = ["abs", "floor"]
-ALL_FUNCTIONS = ["count"] + NEIGHBOR_FUNCTIONS + ["random"] + CELL_FUNCTIONS
+# Functions that exist only in agent formulas.
+AGENT_FUNCTIONS = ["near", "gap"]
+ALL_FUNCTIONS = ["count"] + NEIGHBOR_FUNCTIONS + ["random"] + CELL_FUNCTIONS + AGENT_FUNCTIONS
 
 _ARITHMETIC = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%"}
 _COMPARISONS = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="}
@@ -66,21 +78,25 @@ class ExpressionRuntimeError(ArithmeticError):
 # Reading a formula
 # =====================================================================
 
-def parse_expression(text: str, states, variables, parameters, expected: str | None = None) -> dict:
+def parse_expression(text: str, states, variables, parameters, expected: str | None = None,
+                     agent_types=None) -> dict:
     """Check a formula and return it ready to compute.
 
     states, variables, parameters: the names the formula may use.
     expected: "bool" for a condition (when/expr), "number" for a set formula, None for no check.
+    agent_types: None for a cell formula; for an agent formula, the agent type names
+                 (then `variables` are the agent's numeric attributes).
 
-    Returns {"text", "tree", "type", "random_count", "states", "variables", "parameters"}:
-    the last three are the names the formula really uses.
+    Returns {"text", "tree", "type", "random_count", "states", "variables", "parameters",
+    "agent_types"}: the last four are the names the formula really uses.
     Raises ExpressionError if the formula is not allowed.
     """
-    return _parse_cached(text, tuple(states), tuple(variables), tuple(parameters), expected)
+    types = None if agent_types is None else tuple(agent_types)
+    return _parse_cached(text, tuple(states), tuple(variables), tuple(parameters), expected, types)
 
 
 @lru_cache(maxsize=1024)
-def _parse_cached(text, states, variables, parameters, expected) -> dict:
+def _parse_cached(text, states, variables, parameters, expected, agent_types=None) -> dict:
     if not isinstance(text, str) or text.strip() == "":
         raise ExpressionError("BAD_EXPRESSION", "The formula is empty.")
     try:
@@ -90,7 +106,7 @@ def _parse_cached(text, states, variables, parameters, expected) -> dict:
     except (RecursionError, MemoryError, ValueError):
         raise ExpressionError("BAD_EXPRESSION", f"'{text}' is too long or too deeply nested.") from None
 
-    reader = _Reader(states, variables, parameters)
+    reader = _Reader(states, variables, parameters, agent_types)
     tree, kind = reader.read(body, inside_neighbors=False)
 
     if expected == "bool" and kind != "bool":
@@ -110,6 +126,7 @@ def _parse_cached(text, states, variables, parameters, expected) -> dict:
         "states": sorted(reader.used["states"]),
         "variables": sorted(reader.used["variables"]),
         "parameters": sorted(reader.used["parameters"]),
+        "agent_types": sorted(reader.used["agent_types"]),
     }
 
 
@@ -119,12 +136,13 @@ class _Reader:
     read() returns (tuple, kind), where kind is "bool" (true/false) or "number".
     """
 
-    def __init__(self, states, variables, parameters):
+    def __init__(self, states, variables, parameters, agent_types=None):
         self.states = states
         self.variables = variables
         self.parameters = parameters
+        self.agent_types = agent_types    # None: a cell formula
         self.random_count = 0     # random() calls get the numbers 0, 1, 2... in reading order
-        self.used = {"states": set(), "variables": set(), "parameters": set()}
+        self.used = {"states": set(), "variables": set(), "parameters": set(), "agent_types": set()}
 
     def read(self, node, inside_neighbors: bool):
         if isinstance(node, ast.Constant):
@@ -214,7 +232,8 @@ class _Reader:
         name = node.func.id
         if node.keywords:
             raise ExpressionError("BAD_EXPRESSION", f"{name}() does not take named arguments.")
-        wanted = 0 if name == "random" else 1
+        self._check_mode(name)
+        wanted = 0 if name in ("random", "gap") else 1
         if len(node.args) != wanted:
             raise ExpressionError("BAD_EXPRESSION",
                                   f"{name}() takes {wanted} argument{'s' if wanted != 1 else ''}, "
@@ -228,6 +247,10 @@ class _Reader:
             return ("random", index), "number"
         if name == "count":
             return self._count(node.args[0], inside)
+        if name == "gap":
+            return ("gap",), "number"
+        if name == "near":
+            return self._near(node.args[0])
         if name in CELL_FUNCTIONS:
             argument, _ = self.read(node.args[0], inside)
             return (name, argument), "number"
@@ -243,6 +266,25 @@ class _Reader:
                                   f"State '{argument.id}' is not defined (defined: {', '.join(self.states)}).")
         self.used["states"].add(argument.id)
         return ("count", argument.id), "number"
+
+    def _check_mode(self, name):
+        """Some functions exist only for cells, others only for agents."""
+        if self.agent_types is None and name in AGENT_FUNCTIONS:
+            raise ExpressionError("BAD_EXPRESSION", f"{name}() can only be used in the formulas of agents.")
+        if self.agent_types is not None and name in NEIGHBOR_FUNCTIONS:
+            raise ExpressionError("BAD_EXPRESSION",
+                                  f"{name}() cannot be used in the formulas of agents "
+                                  f"(use count(S), near(T) or gap()).")
+
+    def _near(self, argument):
+        if not isinstance(argument, ast.Name):
+            raise ExpressionError("BAD_EXPRESSION", "near() takes an agent type, for example near(SHEEP).")
+        if argument.id not in self.agent_types:
+            raise ExpressionError("UNKNOWN_AGENT_TYPE",
+                                  f"Agent type '{argument.id}' is not defined "
+                                  f"(defined: {', '.join(self.agent_types)}).")
+        self.used["agent_types"].add(argument.id)
+        return ("near", argument.id), "number"
 
     def _neighbor_function(self, name, argument, inside):
         if inside:
@@ -272,6 +314,52 @@ def rule_formulas(rule: dict) -> list:
     texts = _condition_formulas(rule.get("when"))
     texts += list((rule.get("set") or {}).values())
     return texts
+
+
+def agent_rule_formulas(rule: dict) -> list:
+    """The formulas of one agent rule, in the order they are written, as (text, expected) pairs.
+
+    expected is "bool" for an expr condition and "number" for everything else
+    (set, the steps of a move, the attributes of a spawn).
+    """
+    pairs = []
+    for text in _condition_formulas(rule.get("when")):
+        pairs.append((text, "bool"))
+    for action in agent_actions(rule.get("do", [])):
+        if "steps" in action:
+            pairs.append((action["steps"], "number"))
+        for text in action.get("set", {}).values():
+            pairs.append((text, "number"))
+        if "spawn" in action:
+            for text in action.get("attributes", {}).values():
+                pairs.append((text, "number"))
+    return pairs
+
+
+def agent_actions(actions: list) -> list:
+    """All the actions of a "do" list, with the options of first_of opened up (depth first)."""
+    result = []
+    for action in actions:
+        if "first_of" in action:
+            for option in action["first_of"]:
+                result += agent_actions(option if isinstance(option, list) else [option])
+        else:
+            result.append(action)
+    return result
+
+
+def agent_rule_random_parts(rule: dict) -> list:
+    """Why an agent rule is random: actions that choose a cell at random, or random() in a formula."""
+    reasons = []
+    for action in agent_actions(rule.get("do", [])):
+        if action.get("move") in ("random_free", "anywhere"):
+            reasons.append(f"'move: {action['move']}' chooses a cell at random")
+        if "spawn" in action:
+            reasons.append("'spawn' puts the new agent on a random free cell")
+    for text, _expected in agent_rule_formulas(rule):
+        if uses_random(text):
+            reasons.append(f"random() is used in '{text}'")
+    return reasons
 
 
 def _condition_formulas(condition) -> list:
@@ -438,6 +526,83 @@ class _Computer:
             return total
         return total / len(results)    # "avg"
 
+
+def evaluate_for_agent(formula: dict, attributes: dict, parameters: dict, rng, view):
+    """The value of a formula read in agent mode, for one agent, with plain Python numbers.
+
+    attributes: the agent's number attributes; view answers count(S), near(T) and gap().
+    Same rules as evaluate_expression: the random() numbers are drawn first, one per random()
+    in reading order, even if one is not used; and / or stop as soon as the result is known,
+    so a division by 0 in a part that is not used is not an error.
+    """
+    draws = [float(rng.random()) for _ in range(formula["random_count"])]
+    value = _scalar(formula["tree"], attributes, parameters, draws, view, formula["text"])
+    if formula["type"] == "bool":
+        return bool(value)
+    return value
+
+
+def _scalar(node, names, parameters, draws, view, text):
+    kind = node[0]
+    if kind == "num":
+        return node[1]
+    if kind == "var":
+        return names[node[1]]
+    if kind == "param":
+        return parameters[node[1]]
+    if kind == "random":
+        return draws[node[1]]
+    if kind == "count":
+        return view.count(node[1])
+    if kind == "near":
+        return view.near(node[1])
+    if kind == "gap":
+        return view.gap()
+    if kind in ("and", "or"):
+        for part in node[1]:
+            value = bool(_scalar(part, names, parameters, draws, view, text))
+            if value == (kind == "or"):
+                return value
+        return kind == "and"
+    if kind == "compare":
+        _, operators, operands = node
+        left = _scalar(operands[0], names, parameters, draws, view, text)
+        for operator, right_node in zip(operators, operands[1:]):
+            right = _scalar(right_node, names, parameters, draws, view, text)
+            if not _COMPARE_PYTHON[operator](left, right):
+                return False
+            left = right
+        return True
+    if kind == "not":
+        return not _scalar(node[1], names, parameters, draws, view, text)
+
+    if kind == "arith":
+        _, operator, left_node, right_node = node
+        left = _scalar(left_node, names, parameters, draws, view, text)
+        right = _scalar(right_node, names, parameters, draws, view, text)
+        if operator in ("/", "//", "%") and right == 0:
+            raise ExpressionRuntimeError(f"division by 0 in '{text}'")
+        return _ARITHMETIC_PYTHON[operator](int(left) if isinstance(left, bool) else left,
+                                            int(right) if isinstance(right, bool) else right)
+    value = _scalar(node[1], names, parameters, draws, view, text)
+    value = int(value) if isinstance(value, bool) else value
+    if kind == "neg":
+        return -value
+    if kind == "pos":
+        return value
+    if kind == "abs":
+        return abs(value)
+    return math.floor(value)    # "floor"
+
+
+_ARITHMETIC_PYTHON = {
+    "+": operator.add, "-": operator.sub, "*": operator.mul,
+    "/": operator.truediv, "//": operator.floordiv, "%": operator.mod,
+}
+_COMPARE_PYTHON = {
+    "==": operator.eq, "!=": operator.ne, "<": operator.lt,
+    "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+}
 
 _COMPARE_FUNCTIONS = {
     "==": np.equal, "!=": np.not_equal, "<": np.less,

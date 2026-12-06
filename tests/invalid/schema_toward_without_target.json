@@ -1,0 +1,160 @@
+{
+  "description": "'move: toward' needs a target.",
+  "expect": {
+    "file": "automaton",
+    "code": "SCHEMA",
+    "where": "/agent_rules/1/do/0"
+  },
+  "automaton": {
+    "format_version": "2.0",
+    "kind": "agents",
+    "name": "Predator-Prey",
+    "description": "Oile se plimba si se inmultesc; lupii vaneaza oi (reusesc cu probabilitatea hunt), pierd energie la fiecare pas si mor cand nu mai au.",
+    "states": [
+      {
+        "name": "FIELD",
+        "symbol": ".",
+        "color": "#B5D99C"
+      }
+    ],
+    "neighborhood": {
+      "type": "moore",
+      "radius": 1
+    },
+    "parameters": {
+      "sheep_birth": 0.06,
+      "wolf_birth": 0.04,
+      "wolf_gain": 3,
+      "hunt": 0.4
+    },
+    "agent_types": [
+      {
+        "name": "SHEEP",
+        "symbol": "s",
+        "color": "#FFFFFF",
+        "can_enter": [
+          "FIELD"
+        ],
+        "attributes": {}
+      },
+      {
+        "name": "WOLF",
+        "symbol": "w",
+        "color": "#3D3D3D",
+        "can_enter": [
+          "FIELD"
+        ],
+        "attributes": {
+          "energy": 6
+        }
+      }
+    ],
+    "agent_order": "random",
+    "agent_rules": [
+      {
+        "agent": "SHEEP",
+        "when": {
+          "expr": "random() < sheep_birth"
+        },
+        "do": [
+          {
+            "spawn": "SHEEP"
+          }
+        ]
+      },
+      {
+        "agent": "SHEEP",
+        "do": [
+          {
+            "move": "toward"
+          }
+        ]
+      },
+      {
+        "agent": "WOLF",
+        "when": {
+          "expr": "energy <= 0"
+        },
+        "do": [
+          {
+            "die": true
+          }
+        ]
+      },
+      {
+        "agent": "WOLF",
+        "when": {
+          "expr": "energy >= 6 and random() < wolf_birth"
+        },
+        "do": [
+          {
+            "first_of": [
+              [
+                {
+                  "spawn": "WOLF",
+                  "attributes": {
+                    "energy": "floor(energy / 2)"
+                  }
+                },
+                {
+                  "set": {
+                    "energy": "floor(energy / 2)"
+                  }
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "agent": "WOLF",
+        "when": {
+          "all": [
+            {
+              "near": "SHEEP",
+              "min": 1
+            },
+            {
+              "expr": "random() < hunt"
+            }
+          ]
+        },
+        "do": [
+          {
+            "eat": "SHEEP"
+          },
+          {
+            "set": {
+              "energy": "energy + wolf_gain"
+            }
+          },
+          {
+            "move": "random_free"
+          }
+        ]
+      },
+      {
+        "agent": "WOLF",
+        "do": [
+          {
+            "set": {
+              "energy": "energy - 1"
+            }
+          },
+          {
+            "first_of": [
+              {
+                "move": "toward",
+                "target": "SHEEP"
+              },
+              {
+                "move": "random_free"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "rules": []
+  }
+}
