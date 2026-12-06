@@ -258,8 +258,9 @@ def _recovery_test(automaton: dict, experiment: dict, raw_aut: dict, raw_exp: di
     print(LINE)
     generations = int(experiment["generations"])
     storage = experiment["storage"]
-    half = min(10, generations)
-    rest = min(generations - half, 10)
+    # 10 + 10 when there are enough generations, otherwise about half and half
+    half = min(10, max(1, generations // 2))
+    rest = min(10, generations - half)
 
     rng_split = np.random.default_rng(_seed_of(experiment))
     s0_split = create_initial_state(automaton, experiment, rng_split)
