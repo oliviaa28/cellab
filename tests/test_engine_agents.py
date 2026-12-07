@@ -137,7 +137,9 @@ def test_bottom_up_lets_a_column_of_sand_fall_together():
 def test_random_order_is_the_same_for_the_same_seed():
     aut = automaton([walker({})], [{"agent": "A", "do": [{"move": "random_free"}]}], order="random")
     start = state([(r, c, {}) for r in range(3) for c in range(3)])
-    assert positions(one_step(aut, start, seed=7)) == positions(one_step(aut, start, seed=7))
+    first = positions(one_step(aut, start, seed=7))
+    second = positions(one_step(aut, start, seed=7))
+    assert first == second
 
 
 def test_only_the_first_rule_whose_condition_holds_is_used():
@@ -185,7 +187,8 @@ def test_spawn_gets_a_new_id_and_acts_from_the_next_step():
     result = one_step(aut, state([(2, 2, {"energy": 10})]))
     assert result["next_agent_id"] == 2
     child = result["agents"][1]
-    assert child["id"] == 1 and child["attributes"] == {"energy": 5}
+    assert child["id"] == 1
+    assert child["attributes"] == {"energy": 5}
     assert max(abs(child["row"] - 2), abs(child["col"] - 2)) == 1
     assert len(one_step(aut, result)["agents"]) == 4
 
@@ -245,7 +248,8 @@ def test_the_input_state_is_not_changed():
     start = state([(2, 2, {"direction": "N"})])
     before = copy.deepcopy(start)
     result = one_step(aut, start)
-    assert np.array_equal(start["cells"], before["cells"]) and start["agents"] == before["agents"]
+    assert np.array_equal(start["cells"], before["cells"])
+    assert start["agents"] == before["agents"]
     assert result["generation"] == 1
 
 

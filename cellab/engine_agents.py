@@ -239,81 +239,97 @@ def _do(actions: list, world: _World, agent) -> None:
             return
 
 
-def _act(action, world: _World, agent) -> bool:
-    if "first_of" in action:
-        # the first option whose first action works is done completely
-        for option in action["first_of"]:
-            if _act(option[0], world, agent):
-                _do(option[1:], world, agent)
-                return True
-        return False
-    if "turn" in action:
-        index = DIRECTIONS.index(agent["attributes"]["direction"])
-        agent["attributes"]["direction"] = DIRECTIONS[(index + _TURNS[action["turn"]]) % 8]
-        return True
-    if "move" in action:
-        return _move(action, world, agent)
-    if "set_cell" in action:
-        world.cells[agent["row"], agent["col"]] = action["set_cell"]
-        return True
-    if "set" in action:
-        # one after the other: a later formula sees the attributes already set
-        for name, text in action["set"].items():
-            agent["attributes"][name] = _compute(text, "number", world, agent)
-        return True
-    if "eat" in action:
-        for position in world.neighbor_cells(agent):
-            prey = world.agent_on(position)
-            if prey is not None and prey["type"] == action["eat"]:
-                world.remove(prey)
-                return True
-        return False
-    if "spawn" in action:
-        return _spawn(action, world, agent)
-    # "die"
+def _first_of(action, world: _World, agent) -> bool:
+    # the first option whose first action works is done completely
+    for option in action["first_of"]:
+        if _act(option[0], world, agent):
+            _do(option[1:], world, agent)
+            return True
+    return False
+
+
+def _turn(action, world: _World, agent) -> bool:
+    index = DIRECTIONS.index(agent["attributes"]["direction"])
+    agent["attributes"]["direction"] = DIRECTIONS[(index + _TURNS[action["turn"]]) % 8]
+    return True
+
+
+def _set_cell(action, world: _World, agent) -> bool:
+    world.cells[agent["row"], agent["col"]] = action["set_cell"]
+    return True
+
+
+def _set(action, world: _World, agent) -> bool:
+    # one after the other: a later formula sees the attributes already set
+    for name, text in action["set"].items():
+        agent["attributes"][name] = _compute(text, "number", world, agent)
+    return True
+
+
+def _eat(action, world: _World, agent) -> bool:
+    for position in world.neighbor_cells(agent):
+        prey = world.agent_on(position)
+        if prey is not None and prey["type"] == action["eat"]:
+            world.remove(prey)
+            return True
+    return False
+
+
+def _die(action, world: _World, agent) -> bool:
     world.remove(agent)
+    return True
+
+
+def _act(action, world: _World, agent) -> bool:
+    for key, handler in _ACTIONS.items():
+        if key in action:
+            return handler(action, world, agent)
+    return _die(action, world, agent)
+
+
+def _move_forward(action, world: _World, agent) -> bool:
+    wanted = int(np.floor(_compute(action["steps"], "number", world, agent)))
+    if wanted <= 0:
+        return True                       # it did not want to move
+    dr, dc = DIRECTION_OFFSETS[agent["attributes"]["direction"]]
+    moved = 0
+    while moved < wanted:
+        position = world.cell_at(agent["row"], agent["col"], dr, dc)
+        if not world.is_free(position, agent["type"]):
+            break
+        world.place(agent, position)
+        moved += 1
+    return moved > 0
+
+
+def _move_one_step(kind, world: _World, agent) -> bool:
+    position = world.cell_at(agent["row"], agent["col"], *DIRECTION_OFFSETS[kind])
+    if not world.is_free(position, agent["type"]):
+        return False
+    world.place(agent, position)
     return True
 
 
 def _move(action, world: _World, agent) -> bool:
     kind = action["move"]
-    agent_type = agent["type"]
-
     if kind == "forward":
-        wanted = int(np.floor(_compute(action["steps"], "number", world, agent)))
-        if wanted <= 0:
-            return True                       # it did not want to move
-        dr, dc = DIRECTION_OFFSETS[agent["attributes"]["direction"]]
-        moved = 0
-        while moved < wanted:
-            position = world.cell_at(agent["row"], agent["col"], dr, dc)
-            if not world.is_free(position, agent_type):
-                break
-            world.place(agent, position)
-            moved += 1
-        return moved > 0
-
+        return _move_forward(action, world, agent)
     if kind in DIRECTION_OFFSETS:
-        position = world.cell_at(agent["row"], agent["col"], *DIRECTION_OFFSETS[kind])
-        if not world.is_free(position, agent_type):
-            return False
-        world.place(agent, position)
-        return True
+        return _move_one_step(kind, world, agent)
 
-    if kind == "random_free":
-        choices = world.free_neighbors(agent, agent_type)
-    elif kind == "anywhere":
-        choices = _FreeEverywhere(world, agent_type)
-    else:   # "toward"
+    if kind == "toward":
         choices = _best_toward(world, agent, action["target"])
-        if choices:
-            world.place(agent, choices[0])
-            return True
-        return False
+    elif kind == "random_free":
+        choices = world.free_neighbors(agent, agent["type"])
+    else:   # "anywhere"
+        choices = _FreeEverywhere(world, agent["type"])
 
     if len(choices) == 0:
         return False
-    world.place(agent, choices[int(world.rng.integers(len(choices)))])
+    if kind == "toward":
+        world.place(agent, choices[0])
+    else:
+        world.place(agent, choices[int(world.rng.integers(len(choices)))])
     return True
 
 
@@ -376,6 +392,13 @@ def _spawn(action, world: _World, parent) -> bool:
 # ---------------------------------------------------------------------
 # One step
 # ---------------------------------------------------------------------
+
+
+_ACTIONS = {
+    "first_of": _first_of, "turn": _turn, "move": _move, "set_cell": _set_cell,
+    "set": _set, "eat": _eat, "spawn": _spawn, "die": _die,
+}
+
 
 def step_agents(
     automaton: Mapping[str, Any],
