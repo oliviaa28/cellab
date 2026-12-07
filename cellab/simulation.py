@@ -1,7 +1,8 @@
 """simulation.py – Run the cellular automaton simulation.
 
-Phase 1: creates the RNG from the seed, selects the right engine by
-``kind``, runs N generations, and returns results.
+Creates the RNG from the seed, selects the right engine by ``kind``
+(engine_cells for "cells", engine_agents for "agents"), runs N generations,
+and returns results.
 
 Key design rules (from the contract):
 - A single ``np.random.default_rng(seed)`` is created here and passed
@@ -17,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from cellab.engine_agents import step_agents
 from cellab.engine_cells import step_cells
 
 
@@ -37,9 +39,7 @@ def step(
     if kind == "cells":
         return step_cells(automaton, state, rng)
     elif kind == "agents":
-        # Phase 3 – agent engine
-        # When engine_agents.py is ready, import step_agents and call it.
-        raise NotImplementedError("Agent automata need engine_agents.py (Phase 3)")
+        return step_agents(automaton, state, rng)
     else:
         raise ValueError(f"Unknown automaton kind: {kind!r}")
 

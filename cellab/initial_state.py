@@ -1,8 +1,7 @@
 """initial_state.py – Create the initial state from an experiment description.
 
-Phase 1: supports cells (fill, random, manual, pattern) and values
-(constant with optional points, random, manual). Agents are stubbed
-(returns [] for Phase 1).
+Supports cells (fill, random, manual, pattern), values (constant with
+optional points, random, manual) and agents (list, random).
 
 Every random operation uses the single ``rng`` passed in – never
 ``np.random`` or Python's ``random``.
@@ -134,6 +133,63 @@ _VALUES_MODES = {
 
 
 # ---------------------------------------------------------------------------
+# Agents
+# ---------------------------------------------------------------------------
+
+def _make_agent(agent_id: int, agent_type: str, row: int, col: int,
+                automaton: dict, attributes: dict | None = None) -> dict:
+    """One agent: the type's default attributes, overridden by the given ones."""
+    values = dict(automaton["agent_defaults"][agent_type])
+    values.update(attributes or {})
+    return {"id": agent_id, "type": agent_type, "row": int(row), "col": int(col),
+            "attributes": values}
+
+
+def _agents_list(spec: dict, automaton: dict, cells: np.ndarray,
+                 rng: np.random.Generator) -> list[dict]:
+    """Agents written one by one; ids 0, 1, 2... in the order of the list."""
+    agents = []
+    for agent_id, item in enumerate(spec["agents"]):
+        row, col = item["position"]
+        if int(cells[row, col]) not in automaton["can_enter"][item["type"]]:
+            state = automaton["state_names"][int(cells[row, col])]
+            raise ValueError(f"Agent {agent_id} ({item['type']}) is at [{row}, {col}], "
+                             f"on a {state} cell, which it cannot enter.")
+        agents.append(_make_agent(agent_id, item["type"], row, col, automaton,
+                                  item.get("attributes")))
+    return agents
+
+
+def _agents_random(spec: dict, automaton: dict, cells: np.ndarray,
+                   rng: np.random.Generator) -> list[dict]:
+    """counts agents of each type, on different random cells they may enter.
+
+    Types are placed in the order they are written; for each type, one
+    rng.choice without replacement among the cells still free.
+    """
+    occupied = np.zeros(cells.shape, dtype=bool)
+    agents = []
+    for agent_type, count in spec["counts"].items():
+        allowed = np.isin(cells, automaton["can_enter"][agent_type]) & ~occupied
+        candidates = np.flatnonzero(allowed)
+        if count > len(candidates):
+            raise ValueError(f"{count} agents of type {agent_type} do not fit: "
+                             f"only {len(candidates)} free cells they can enter.")
+        chosen = rng.choice(candidates, size=count, replace=False)
+        for flat in sorted(int(index) for index in chosen):
+            row, col = divmod(flat, cells.shape[1])
+            occupied[row, col] = True
+            agents.append(_make_agent(len(agents), agent_type, row, col, automaton))
+    return agents
+
+
+_AGENTS_MODES = {
+    "list":   _agents_list,
+    "random": _agents_random,
+}
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -174,12 +230,18 @@ def create_initial_state(
             default = automaton.get("variable_defaults", {}).get(var_name, 0)
             values[var_name] = np.full((rows, cols), default, dtype=dtype)
 
-    # --- agents (stub for Phase 1) ---------------------------------------
+    # --- agents (after cells and values, so the rng order stays the same) ---
     agents: list[dict] = []
+    agent_spec = experiment["initial_state"].get("agents")
+    if agent_spec is not None:
+        agents = _AGENTS_MODES[agent_spec["mode"]](agent_spec, automaton, cells, rng)
 
-    return {
+    state = {
         "cells": cells,
         "values": values,
         "agents": agents,
         "generation": 0,
     }
+    if automaton.get("kind") == "agents":
+        state["next_agent_id"] = len(agents)
+    return state

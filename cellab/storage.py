@@ -9,8 +9,8 @@ Phase 1 storage layout (per section 6.7 of the contract):
         last_state.npz     – last state, saved ALWAYS
         meta.json          – format_version, created, last_generation,
                              stored_generations, rng_state, fingerprints
-
-Agents (agents.json) are Phase 3.
+        agents.json        – only for agent automata: the agents of every stored
+                             generation and of the last state, and next_agent_id
 
 A fingerprint is a short text computed from a state: two identical states have
 the same fingerprint, so a state seen before is recognised without comparing
@@ -240,6 +240,16 @@ def save_run(
     with open(run_dir / "meta.json", "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2, ensure_ascii=False)
 
+    # agents.json – agents are a list of small dicts, so JSON is enough
+    if automaton_raw.get("kind") == "agents":
+        agents = {
+            "generations": {str(idx): st.get("agents", []) for idx, st in zip(stored_generations_indices, states)},
+            "last": last.get("agents", []),
+            "next_agent_id": last.get("next_agent_id", len(last.get("agents", []))),
+        }
+        with open(run_dir / "agents.json", "w", encoding="utf-8") as f:
+            json.dump(agents, f, indent=1, default=_json_number)
+
     return run_dir
 
 
@@ -295,6 +305,15 @@ def load_run(run_dir: str | Path) -> dict[str, Any]:
                         "agents": [],
                         "generation": gen_idx,
                     })
+
+    agents_path = resolved_dir / "agents.json"
+    if agents_path.exists():
+        with open(agents_path, "r", encoding="utf-8") as f:
+            agents = json.load(f)
+        last_state["agents"] = agents["last"]
+        last_state["next_agent_id"] = agents["next_agent_id"]
+        for st in states:
+            st["agents"] = agents["generations"].get(str(st["generation"]), [])
 
     return {
         "automaton_raw": automaton_raw,
