@@ -1,0 +1,13 @@
+{
+  "format_version": "2.0",
+  "automaton": "automata/schelling.json",
+  "parameters": {"similar": 0.5},
+  "world": {"rows": 30, "cols": 30, "boundary": "toroidal"},
+  "initial_state": {
+    "cells": {"mode": "fill", "state": "EMPTY"},
+    "agents": {"mode": "random", "counts": {"RED": 360, "BLUE": 360}}
+  },
+  "generations": 60,
+  "storage": {"mode": "every", "every": 5},
+  "seed": 3
+}

@@ -1,0 +1,31 @@
+{
+  "format_version": "2.0",
+  "automaton": "automata/falling_sand.json",
+  "world": {"rows": 12, "cols": 20, "boundary": "fixed", "outside": {"state": "ROCK"}},
+  "initial_state": {
+    "cells": {"mode": "manual", "grid": [
+      "....................",
+      "....................",
+      "....................",
+      "....................",
+      "....................",
+      "....................",
+      "......######........",
+      "....................",
+      "....................",
+      "...............#....",
+      "..............##....",
+      "...................."
+    ]},
+    "agents": {"mode": "list", "agents": [
+      {"type": "SAND", "position": [0, 7]},  {"type": "SAND", "position": [0, 8]},
+      {"type": "SAND", "position": [0, 9]},  {"type": "SAND", "position": [1, 8]},
+      {"type": "SAND", "position": [1, 9]},  {"type": "SAND", "position": [2, 8]},
+      {"type": "SAND", "position": [0, 15]}, {"type": "SAND", "position": [1, 15]},
+      {"type": "SAND", "position": [2, 15]}, {"type": "SAND", "position": [3, 15]},
+      {"type": "SAND", "position": [0, 3]},  {"type": "SAND", "position": [1, 3]}
+    ]}
+  },
+  "generations": 15,
+  "storage": {"mode": "all"}
+}

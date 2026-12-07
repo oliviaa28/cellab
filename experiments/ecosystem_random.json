@@ -1,0 +1,12 @@
+{
+  "format_version": "2.0",
+  "automaton": "automata/ecosystem.json",
+  "world": {"rows": 40, "cols": 40, "boundary": "toroidal"},
+  "initial_state": {
+    "cells": {"mode": "random", "proportions": {"GRASS": 0.5, "DIRT": 0.5}},
+    "agents": {"mode": "random", "counts": {"SHEEP": 200, "WOLF": 3}}
+  },
+  "generations": 400,
+  "storage": {"mode": "every", "every": 25},
+  "seed": 5
+}

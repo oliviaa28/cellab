@@ -1,0 +1,25 @@
+{
+  "format_version": "2.0",
+  "kind": "agents",
+  "name": "Schelling Segregation",
+  "description": "Doua grupuri; un agent nemultumit (prea putini vecini de acelasi fel) se muta pe o celula libera oarecare.",
+  "states": [
+    {"name": "EMPTY", "symbol": ".", "color": "#F2F2F2"}
+  ],
+  "neighborhood": {"type": "moore", "radius": 1},
+  "parameters": {"similar": 0.5},
+  "agent_types": [
+    {"name": "RED",  "symbol": "r", "color": "#D1495B", "can_enter": ["EMPTY"], "attributes": {}},
+    {"name": "BLUE", "symbol": "b", "color": "#00798C", "can_enter": ["EMPTY"], "attributes": {}}
+  ],
+  "agent_order": "random",
+  "agent_rules": [
+    {"agent": "RED",
+     "when": {"expr": "near(RED) < similar * (near(RED) + near(BLUE))"},
+     "do": [{"move": "anywhere"}]},
+    {"agent": "BLUE",
+     "when": {"expr": "near(BLUE) < similar * (near(RED) + near(BLUE))"},
+     "do": [{"move": "anywhere"}]}
+  ],
+  "rules": []
+}

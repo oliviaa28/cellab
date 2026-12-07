@@ -1,0 +1,42 @@
+{
+  "format_version": "2.0",
+  "kind": "agents",
+  "name": "Ecosystem",
+  "description": "Iarba creste la loc cu o probabilitate; oile mananca iarba, lupii mananca oi; amandoua au energie.",
+  "states": [
+    {"name": "DIRT",  "symbol": ".", "color": "#9C7A54"},
+    {"name": "GRASS", "symbol": "g", "color": "#4CAF50"}
+  ],
+  "neighborhood": {"type": "moore", "radius": 1},
+  "parameters": {"regrow": 0.05, "sheep_gain": 6, "wolf_gain": 6, "sheep_birth": 0.05, "wolf_birth": 0.03, "hunt": 0.25},
+  "agent_types": [
+    {"name": "SHEEP", "symbol": "s", "color": "#FFFFFF", "can_enter": "*", "attributes": {"energy": 5}},
+    {"name": "WOLF",  "symbol": "w", "color": "#3D3D3D", "can_enter": "*", "attributes": {"energy": 10}}
+  ],
+  "agent_order": "random",
+  "agent_rules": [
+    {"agent": "SHEEP", "when": {"expr": "energy <= 0"},
+     "do": [{"die": true}]},
+    {"agent": "SHEEP", "when": {"cell": "GRASS"},
+     "do": [{"set_cell": "DIRT"}, {"set": {"energy": "energy + sheep_gain"}}]},
+    {"agent": "SHEEP", "when": {"expr": "energy >= 6 and random() < sheep_birth"},
+     "do": [{"first_of": [[{"spawn": "SHEEP", "attributes": {"energy": "floor(energy / 2)"}},
+                           {"set": {"energy": "floor(energy / 2)"}}]]}]},
+    {"agent": "SHEEP",
+     "do": [{"set": {"energy": "energy - 1"}}, {"move": "random_free"}]},
+
+    {"agent": "WOLF", "when": {"expr": "energy <= 0"},
+     "do": [{"die": true}]},
+    {"agent": "WOLF", "when": {"expr": "energy >= 12 and random() < wolf_birth"},
+     "do": [{"first_of": [[{"spawn": "WOLF", "attributes": {"energy": "floor(energy / 2)"}},
+                           {"set": {"energy": "floor(energy / 2)"}}]]}]},
+    {"agent": "WOLF", "when": {"all": [{"near": "SHEEP", "min": 1}, {"expr": "random() < hunt"}]},
+     "do": [{"eat": "SHEEP"}, {"set": {"energy": "energy + wolf_gain"}}, {"move": "random_free"}]},
+    {"agent": "WOLF",
+     "do": [{"set": {"energy": "energy - 1"}},
+            {"first_of": [{"move": "toward", "target": "SHEEP"}, {"move": "random_free"}]}]}
+  ],
+  "rules": [
+    {"from": "DIRT", "to": "GRASS", "probability": "regrow"}
+  ]
+}
