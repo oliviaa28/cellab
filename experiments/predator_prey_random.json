@@ -1,0 +1,12 @@
+{
+  "format_version": "2.0",
+  "automaton": "automata/predator_prey.json",
+  "world": {"rows": 30, "cols": 30, "boundary": "toroidal"},
+  "initial_state": {
+    "cells": {"mode": "fill", "state": "FIELD"},
+    "agents": {"mode": "random", "counts": {"SHEEP": 170, "WOLF": 8}}
+  },
+  "generations": 180,
+  "storage": {"mode": "every", "every": 10},
+  "seed": 11
+}

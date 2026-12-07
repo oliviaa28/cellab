@@ -1,0 +1,26 @@
+{
+  "format_version": "2.0",
+  "kind": "agents",
+  "name": "Traffic with Speeds",
+  "description": "Masini pe un drum circular (modelul Nagel-Schreckenberg): accelereaza, franeaza ca sa nu loveasca masina din fata, uneori franeaza fara motiv.",
+  "states": [
+    {"name": "ROAD", "symbol": ".", "color": "#4A4A4A"}
+  ],
+  "neighborhood": {"type": "1d"},
+  "parameters": {"vmax": 5, "slow_down": 0.3},
+  "agent_types": [
+    {"name": "CAR", "symbol": "c", "color": "#F4D35E", "can_enter": ["ROAD"],
+     "attributes": {"direction": "E", "speed": 0}}
+  ],
+  "agent_order": "fixed",
+  "agent_rules": [
+    {"agent": "CAR",
+     "do": [
+       {"set": {"speed": "speed + (speed < vmax)"}},
+       {"set": {"speed": "speed - (speed - gap()) * (speed > gap())"}},
+       {"set": {"speed": "speed - (speed > 0) * (random() < slow_down)"}},
+       {"move": "forward", "steps": "speed"}
+     ]}
+  ],
+  "rules": []
+}

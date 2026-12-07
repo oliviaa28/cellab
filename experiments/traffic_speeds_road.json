@@ -1,0 +1,12 @@
+{
+  "format_version": "2.0",
+  "automaton": "automata/traffic_speeds.json",
+  "world": {"rows": 1, "cols": 100, "boundary": "toroidal"},
+  "initial_state": {
+    "cells": {"mode": "fill", "state": "ROAD"},
+    "agents": {"mode": "random", "counts": {"CAR": 25}}
+  },
+  "generations": 100,
+  "storage": {"mode": "every", "every": 10},
+  "seed": 2
+}
