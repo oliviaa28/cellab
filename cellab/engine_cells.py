@@ -88,15 +88,32 @@ def _formula(text: str, automaton: Mapping[str, Any], expected: str) -> dict:
     )
 
 
-def _count_mask(condition: Mapping[str, Any], cells: np.ndarray, neighbors: list[np.ndarray]) -> np.ndarray:
+def _neighbor_count(grid: Mapping[str, Any], targets) -> np.ndarray:
+    """How many neighbors of each cell are in one of the target states.
+
+    Several rules may count the same states (Game of Life written as two rules counts ALIVE
+    in both), so each count is computed once per step and kept in grid["counts"].
+    """
+    key = tuple(sorted(targets))
+    if key not in grid["counts"]:
+        count = np.zeros(grid["cells"].shape, dtype=np.int64)
+        for neighbor in grid["neighbors"]:
+            if len(key) == 1:
+                count += neighbor == key[0]
+            else:
+                count += np.isin(neighbor, key)
+        grid["counts"][key] = count
+    return grid["counts"][key]
+
+
+def _count_mask(condition: Mapping[str, Any], grid: Mapping[str, Any]) -> np.ndarray:
     # "count" is one state code or a list of codes (neighbors in any of them are counted)
     targets = condition["count"]
     if not isinstance(targets, list):
         targets = [targets]
 
-    count = np.zeros(cells.shape, dtype=np.int64)
-    for neighbor in neighbors:
-        count += np.isin(neighbor, targets)
+    cells = grid["cells"]
+    count = _neighbor_count(grid, targets)
 
     mask = np.ones(cells.shape, dtype=bool)
     if "min" in condition:
@@ -120,7 +137,7 @@ def _condition_mask(condition: Mapping[str, Any] | None, grid: Mapping[str, Any]
         return np.ones(cells.shape, dtype=bool)
 
     if "count" in condition:
-        return _count_mask(condition, cells, grid["neighbors"])
+        return _count_mask(condition, grid)
 
     if "pattern" in condition:
         # 1D neighbors come in contract order [W, E]; the center is the cell itself.
@@ -169,6 +186,7 @@ def _make_grid(automaton: Mapping[str, Any], cells: np.ndarray, values: dict, rn
         "automaton": automaton,
         "cells": cells,
         "neighbors": [layer["cells"] for layer in layers],
+        "counts": {},            # neighbor counts already computed in this step
         "context": {
             "self": values,
             "neighbors": layers,
