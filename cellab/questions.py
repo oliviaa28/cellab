@@ -23,13 +23,12 @@ simulation uses (the same one simulation.run would get), and never changes the s
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from cellab.expressions import rule_formulas, uses_random
+from cellab.expressions import agent_rule_random_parts, rule_formulas, uses_random
 from cellab.simulation import step
 from cellab.storage import fingerprint
 
@@ -39,21 +38,28 @@ DEFAULT_LIMIT = 10_000
 # ---------------------------------------------------------------------------
 # Deterministic or not
 # ---------------------------------------------------------------------------
-
-def is_deterministic(automaton: dict[str, Any]) -> bool:
-    """True if the next state depends only on the current one (no randomness while running)."""
+def _cell_rules_deterministic(automaton: dict[str, Any]) -> bool:
+    """True if no cell rule uses probability < 1 or random()."""
     for rule in automaton["compiled_rules"]:
         if rule["probability"] < 1:
             return False
-        for text in rule_formulas(rule):
-            if uses_random(text):
-                return False
-    if automaton.get("agent_order") == "random" and automaton.get("kind") == "agents":
-        return False
-    # agent actions such as {"move": "random_free"} or random() in their formulas
-    if "random" in json.dumps(automaton.get("agent_rules", [])):
-        return False
+        if any(uses_random(text) for text in rule_formulas(rule)):
+            return False
     return True
+
+
+def _agent_rules_deterministic(automaton: dict[str, Any]) -> bool:
+    """True if agent execution order and all agent rules are deterministic."""
+    if automaton.get("kind") != "agents":
+        return True
+    if automaton.get("agent_order") == "random":
+        return False
+    return not any(agent_rule_random_parts(rule) for rule in automaton.get("agent_rules", []))
+
+
+def is_deterministic(automaton: dict[str, Any]) -> bool:
+    """True if the next state depends only on the current one (no randomness while running)."""
+    return _cell_rules_deterministic(automaton) and _agent_rules_deterministic(automaton)
 
 
 # ---------------------------------------------------------------------------

@@ -1,9 +1,10 @@
-"""demo.py – Demonstration script (Phases 1 and 2).
+"""demo.py – Demonstration script (Phases 1, 2 and 3).
 
 Shows:
 1. All configuration details (automaton parameters, world rules, initial state).
 2. Generation-by-generation evolution (in console with counts/grid + Matplotlib plots).
-   Automata with numeric values (Sandpile, Diffusion) also show their values.
+   Automata with numeric values (Sandpile, Diffusion) also show their values;
+   agent automata (Langton's Ant, Predator-Prey...) show their agents on the grid.
 3. Storage: the full run is saved in runs/<name>_<date>_<nr>/.
 4. The 10+10=20 state recovery test.
 5. The answers to the 5 questions (state after N, stability, a configuration, counts, cycles).
@@ -13,6 +14,7 @@ Usage:
     python demo.py experiments/brians_brain_random.json
     python demo.py experiments/rule_30_center.json
     python demo.py experiments/sandpile_center.json
+    python demo.py experiments/predator_prey_random.json
     python demo.py --resume runs/<run folder> 10     (continue a saved run for 10 more generations)
 """
 
@@ -39,6 +41,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_EXPERIMENT = "experiments/forest_fire_statement.json"
 MAX_GENERATIONS = 100_000
 QUESTION_LIMIT = 2_000      # how many generations the questions may look at
+FAR_LIMIT = 20_000          # the farthest generation asked in question 1
 LINE = "=" * 70
 
 
@@ -103,6 +106,31 @@ def _seed_of(experiment: dict[str, Any]) -> int:
 # Printing
 # ---------------------------------------------------------------------------
 
+def _print_cell_rules(raw_aut: dict[str, Any]) -> None:
+    """Print cell rules and numeric variables."""
+    print(f"• Rules ({len(raw_aut['rules'])} rules):")
+    for i, r in enumerate(raw_aut['rules'], 1):
+        when_str = f" when {r['when']}" if "when" in r else ""
+        prob_str = f" (probability {r['probability']})" if "probability" in r else ""
+        set_str = f" set {r['set']}" if "set" in r else ""
+        print(f"   [{i}] From '{r.get('from')}' -> '{r.get('to', '(same)')}'{when_str}{prob_str}{set_str}")
+    for variable in raw_aut.get("variables", []):
+        print(f"• Variable          : {variable['name']} ({variable['type']}, default {variable['default']})")
+
+
+def _print_agent_details(raw_aut: dict[str, Any]) -> None:
+    """Print agent types, execution order, and agent rules."""
+    for agent_type in raw_aut.get("agent_types", []):
+        print(f"• Agent type        : {agent_type['name']} (symbol '{agent_type['symbol']}', "
+              f"can enter {agent_type['can_enter']}, attributes {agent_type.get('attributes', {})})")
+    if raw_aut.get("kind") == "agents":
+        print(f"• Agent order       : {raw_aut.get('agent_order', 'fixed')}")
+        print(f"• Agent rules ({len(raw_aut['agent_rules'])} rules):")
+        for i, r in enumerate(raw_aut["agent_rules"], 1):
+            when_str = f" when {r['when']}" if "when" in r else ""
+            print(f"   [{i}] {r['agent']}{when_str} do {r['do']}")
+
+
 def _print_details(raw_aut: dict[str, Any], raw_exp: dict[str, Any]) -> None:
     """Print the automaton and the experiment settings."""
     print(LINE)
@@ -121,14 +149,8 @@ def _print_details(raw_aut: dict[str, Any], raw_exp: dict[str, Any]) -> None:
         params.update(raw_exp.get("parameters", {}))
         print(f"• Active parameters : {params}")
 
-    print(f"• Rules ({len(raw_aut['rules'])} rules):")
-    for i, r in enumerate(raw_aut['rules'], 1):
-        when_str = f" when {r['when']}" if "when" in r else ""
-        prob_str = f" (probability {r['probability']})" if "probability" in r else ""
-        set_str = f" set {r['set']}" if "set" in r else ""
-        print(f"   [{i}] From '{r.get('from')}' -> '{r.get('to', '(same)')}'{when_str}{prob_str}{set_str}")
-    for variable in raw_aut.get("variables", []):
-        print(f"• Variable          : {variable['name']} ({variable['type']}, default {variable['default']})")
+    _print_cell_rules(raw_aut)
+    _print_agent_details(raw_aut)
 
     world_cfg = raw_exp["world"]
     print(f"• Grid dimensions   : {world_cfg['rows']} rows x {world_cfg['cols']} cols")
@@ -139,12 +161,35 @@ def _print_details(raw_aut: dict[str, Any], raw_exp: dict[str, Any]) -> None:
 
     init_cfg = raw_exp["initial_state"]["cells"]
     print(f"• Initial state     : mode '{init_cfg['mode']}'")
+    agents_cfg = raw_exp["initial_state"].get("agents")
+    if agents_cfg is not None:
+        print(f"• Initial agents    : mode '{agents_cfg['mode']}'")
     print(f"• Total generations : {raw_exp['generations']}")
     print(f"• Storage mode      : {raw_exp.get('storage', {'mode': 'all'})}")
     if "seed" in raw_exp:
         print(f"• Random seed       : {raw_exp['seed']}")
     print(LINE)
     print()
+
+
+def _print_small_grid(
+    state: dict[str, Any],
+    automaton: dict[str, Any],
+    code_to_sym: dict[int, str],
+) -> None:
+    """Print the ASCII grid with agent symbols overlaid when the grid is small."""
+    cells = state["cells"]
+    cell_rows, cell_cols = cells.shape
+    if automaton["variable_types"]:
+        return    # the values say more than a grid with a single state
+    if (cell_rows <= 10 and cell_cols <= 30) or cell_rows == 1:
+        # an agent is drawn with its symbol over the cell it stands on
+        on_cell = {(agent["row"], agent["col"]): automaton["agent_symbols"][agent["type"]]
+                   for agent in state.get("agents", [])}
+        for r in range(cell_rows):
+            line = "".join(on_cell.get((r, c), code_to_sym.get(int(cells[r, c]), "?"))
+                           for c in range(cell_cols))
+            print(f"   {line}")
 
 
 def _print_states(states: list[dict[str, Any]], automaton: dict[str, Any]) -> None:
@@ -162,15 +207,17 @@ def _print_states(states: list[dict[str, Any]], automaton: dict[str, Any]) -> No
             if cnt > 0:
                 counts.append(f"{sname}={cnt}")
         print(f"\n▶ Generation {st['generation']:2d} | Cell counts: {', '.join(counts)}")
+        if automaton["kind"] == "agents":
+            print(f"   Agents: {_agent_counts_text(st) or 'none'}")
         _print_values(st)
+        _print_small_grid(st, automaton, code_to_sym)
 
-        cell_rows, cell_cols = cells.shape
-        if automaton["variable_types"]:
-            continue    # the values say more than a grid with a single state
-        if (cell_rows <= 10 and cell_cols <= 30) or cell_rows == 1:
-            for r in range(cell_rows):
-                line = "".join(code_to_sym.get(int(cells[r, c]), "?") for c in range(cell_cols))
-                print(f"   {line}")
+def _agent_counts_text(state: dict[str, Any]) -> str:
+    """"SHEEP=40, WOLF=6": how many agents of each type."""
+    counts: dict[str, int] = {}
+    for agent in state.get("agents", []):
+        counts[agent["type"]] = counts.get(agent["type"], 0) + 1
+    return ", ".join(f"{name}={count}" for name, count in counts.items())
 
 
 def _print_values(state: dict[str, Any]) -> None:
@@ -226,6 +273,7 @@ def show_evolution(
         else:
             cells = np.asarray(st["cells"])
             ax.imshow(cells, cmap=cmap, vmin=0, vmax=n_states - 1, interpolation="nearest")
+        _draw_agents(ax, st, automaton)
         gen_num = st.get("generation", idx)
         ax.set_title(f"Generation {gen_num}", fontsize=11, fontweight="bold")
         ax.set_xticks([])
@@ -245,6 +293,16 @@ def show_evolution(
         plt.show()  # Keeps window open until closed by user
     else:
         plt.close(fig)
+
+
+def _draw_agents(ax, state: dict[str, Any], automaton: dict[str, Any]) -> None:
+    """Every agent as a dot of its type's color, on top of the grid."""
+    for name in automaton.get("agent_type_codes", {}):
+        mine = [agent for agent in state.get("agents", []) if agent["type"] == name]
+        if mine:
+            ax.scatter([agent["col"] for agent in mine], [agent["row"] for agent in mine],
+                       s=12, c=automaton["agent_colors"][name] or "#000000", marker="s",
+                       edgecolors="none", label=name)
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +339,7 @@ def _recovery_test(automaton: dict, experiment: dict, raw_aut: dict, raw_exp: di
     match = np.array_equal(continued["cells"], direct["cells"])
     for name, matrix in direct.get("values", {}).items():
         match = match and np.array_equal(continued["values"][name], matrix)
+    match = match and continued.get("agents", []) == direct.get("agents", [])
     print(f"• Recovery test result ({half} + {rest} == {half + rest}): {'PASS ✓' if match else 'FAIL ✗'}")
 
 
@@ -299,7 +358,12 @@ def ask_questions(automaton: dict, experiment: dict) -> None:
         return create_initial_state(automaton, experiment, rng), rng
 
     generations = int(experiment["generations"])
-    far = generations * 100
+    far = min(generations * 100, FAR_LIMIT)
+    limit = QUESTION_LIMIT
+    if automaton["kind"] == "agents":
+        # agents act one by one, so every step costs more: look less far
+        far = generations * 2
+        limit = min(QUESTION_LIMIT, max(generations, 100))
 
     state0, rng = fresh_start()
     answer = state_after(automaton, state0, far, rng)
@@ -308,7 +372,7 @@ def ask_questions(automaton: dict, experiment: dict) -> None:
     print(f"1. State after {far} generations: {_counts_text(automaton, answer['state'])}  ({how})")
 
     state0, rng = fresh_start()
-    stable = when_stable(automaton, state0, rng, QUESTION_LIMIT)
+    stable = when_stable(automaton, state0, rng, limit)
     sure = "" if stable["certain"] else " (observed; randomness could change it)"
     if stable["stable"]:
         print(f"2. Stable from generation {stable['generation']}{sure}.")
@@ -318,13 +382,13 @@ def ask_questions(automaton: dict, experiment: dict) -> None:
     state0, rng = fresh_start()
     first_state = automaton["state_names"][0]
     target = np.zeros_like(state0["cells"])
-    found = find_configuration(automaton, state0, target, rng, QUESTION_LIMIT)
+    found = find_configuration(automaton, state0, target, rng, limit)
     if len(automaton["state_names"]) == 1:
-        print("3. Not useful here: this automaton has a single state (only its values change).")
+        print("3. Not useful here: this automaton has a single state (only its values or agents change).")
     elif found["found"]:
         print(f"3. The whole grid is '{first_state}' at generation {found['generation']}.")
     else:
-        never = "never (every future state was checked)" if found["certain"] else f"not in {QUESTION_LIMIT} generations"
+        never = "never (every future state was checked)" if found["certain"] else f"not in {limit} generations"
         print(f"3. The whole grid '{first_state}': {never}.")
 
     state0, rng = fresh_start()
@@ -332,7 +396,7 @@ def ask_questions(automaton: dict, experiment: dict) -> None:
     print(f"4. After {generations} generations: {_counts_text(automaton, answer['state'])}")
 
     state0, rng = fresh_start()
-    cycle = find_cycle(automaton, state0, rng, QUESTION_LIMIT)
+    cycle = find_cycle(automaton, state0, rng, limit)
     if cycle["cycle"]:
         sure = "" if cycle["certain"] else " (a repeated grid; with randomness this is not a sure cycle)"
         print(f"5. Cycle of length {cycle['length']} from generation {cycle['start']}{sure}.")
@@ -347,6 +411,8 @@ def _counts_text(automaton: dict, state: dict) -> str:
             parts.append(f"{name}={count}")
     for name, matrix in state.get("values", {}).items():
         parts.append(f"{name} total {matrix.sum():g} (max {matrix.max():g})")
+    if automaton["kind"] == "agents":
+        parts.append(f"agents: {_agent_counts_text(state) or 'none'}")
     return ", ".join(parts)
 
 
