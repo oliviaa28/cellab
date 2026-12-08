@@ -66,6 +66,11 @@
             "type": "object",
             "additionalProperties": {"type": "number"},
             "description": "Replaces parameters of the automaton, like in an experiment"
+          },
+          "max_still_pairs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "At most this many pairs per simulation where the grid did not change; all are kept if missing"
           }
         }
       }

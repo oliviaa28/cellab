@@ -270,6 +270,7 @@ def _prepare_entry(entry: dict, index: int, project_root) -> tuple[dict | None, 
         "folder": Path(path).stem,
         "simulations": entry["simulations"],
         "steps": entry["steps"],
+        "max_still_pairs": entry.get("max_still_pairs"),
         "raw_automaton": raw_aut,
         "raw_experiment": raw_exp,
         "automaton": automaton,
@@ -351,3 +352,63 @@ def simulate(entry: dict, seed: int, number: int) -> np.ndarray:
     start = create_initial_state(entry["automaton"], entry["experiment"], rng)
     result = run(entry["automaton"], start, entry["steps"], {"mode": "all"}, rng=rng)
     return np.stack([state["cells"] for state in result["states"]])
+
+
+# ---------------------------------------------------------------------------
+# From simulations to pairs
+# ---------------------------------------------------------------------------
+
+def split_simulations(simulations: int, split: dict[str, float]) -> dict[str, range]:
+    """The numbers of the simulations in each part: the first ones train, then val, then test.
+
+    Whole simulations go to one part. Two generations of the same simulation look
+    almost the same, so if one were in train and the next one in test, the test
+    would be too easy.
+    """
+    counts = split_counts(simulations, split)
+    first_val = counts["train"]
+    first_test = first_val + counts["val"]
+    return {
+        "train": range(0, first_val),
+        "val": range(first_val, first_test),
+        "test": range(first_test, simulations),
+    }
+
+
+def pairs_of(grids: np.ndarray, max_still_pairs: int | None = None) -> tuple[np.ndarray, np.ndarray, int]:
+    """The pairs (t, t+1) of one simulation.
+
+    A pair is "still" when the grid did not change. A simulation that stops
+    changing early would fill the dataset with copies of the same pair, so only
+    the first max_still_pairs still pairs are kept (all of them if it is None).
+    Returns (before, after, number of still pairs left out).
+    """
+    before, after = grids[:-1], grids[1:]
+    if max_still_pairs is None:
+        return before, after, 0
+    still = np.all(before == after, axis=(1, 2))
+    still_seen = np.cumsum(still)
+    keep = ~still | (still_seen <= max_still_pairs)
+    return before[keep], after[keep], int(np.count_nonzero(~keep))
+
+
+def collect_pairs(entry: dict, seed: int, numbers) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
+    """Run the given simulations of one entry and put all their pairs together.
+
+    Returns (before, after, counts): before and after have shape (N, H, W);
+    counts says how many simulations ran, how many pairs were kept and left out.
+    """
+    all_before, all_after = [], []
+    counts = {"simulations": 0, "pairs": 0, "still_pairs_left_out": 0}
+    for number in numbers:
+        before, after, left_out = pairs_of(simulate(entry, seed, number), entry["max_still_pairs"])
+        all_before.append(before)
+        all_after.append(after)
+        counts["simulations"] += 1
+        counts["pairs"] += len(before)
+        counts["still_pairs_left_out"] += left_out
+    if not all_before:
+        rows, cols = entry["raw_experiment"]["world"]["rows"], entry["raw_experiment"]["world"]["cols"]
+        empty = np.zeros((0, rows, cols), dtype=np.int64)
+        return empty, empty.copy(), counts
+    return np.concatenate(all_before), np.concatenate(all_after), counts
