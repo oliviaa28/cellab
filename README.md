@@ -96,9 +96,11 @@ cellab/         pachetul Python
   storage.py          salvare, reincarcare, amprente
   questions.py        cele 5 intrebari
   random_automata.py  automate aleatoare (teste si set de date)
+  dataset.py          setul de date pentru reteaua neuronala (D3): formatul pe disc, codificarea one-hot
 docs/           agents.md: formatul pentru agenti, in detaliu
 tests/          teste; tests/invalid/ = fisiere gresite intentionat, cu eroarea asteptata
 runs/           rulari salvate (nu intra in git)
+datasets/       seturile de date pentru D3; datasets/generated/ nu intra in git (se regenereaza)
 ```
 
 Un fisier trece prin trei pasi: **forma** (JSON Schema) → **sens** (validator) → **incarcare** (loader).
