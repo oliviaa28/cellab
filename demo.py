@@ -106,6 +106,31 @@ def _seed_of(experiment: dict[str, Any]) -> int:
 # Printing
 # ---------------------------------------------------------------------------
 
+def _print_cell_rules(raw_aut: dict[str, Any]) -> None:
+    """Print cell rules and numeric variables."""
+    print(f"• Rules ({len(raw_aut['rules'])} rules):")
+    for i, r in enumerate(raw_aut['rules'], 1):
+        when_str = f" when {r['when']}" if "when" in r else ""
+        prob_str = f" (probability {r['probability']})" if "probability" in r else ""
+        set_str = f" set {r['set']}" if "set" in r else ""
+        print(f"   [{i}] From '{r.get('from')}' -> '{r.get('to', '(same)')}'{when_str}{prob_str}{set_str}")
+    for variable in raw_aut.get("variables", []):
+        print(f"• Variable          : {variable['name']} ({variable['type']}, default {variable['default']})")
+
+
+def _print_agent_details(raw_aut: dict[str, Any]) -> None:
+    """Print agent types, execution order, and agent rules."""
+    for agent_type in raw_aut.get("agent_types", []):
+        print(f"• Agent type        : {agent_type['name']} (symbol '{agent_type['symbol']}', "
+              f"can enter {agent_type['can_enter']}, attributes {agent_type.get('attributes', {})})")
+    if raw_aut.get("kind") == "agents":
+        print(f"• Agent order       : {raw_aut.get('agent_order', 'fixed')}")
+        print(f"• Agent rules ({len(raw_aut['agent_rules'])} rules):")
+        for i, r in enumerate(raw_aut["agent_rules"], 1):
+            when_str = f" when {r['when']}" if "when" in r else ""
+            print(f"   [{i}] {r['agent']}{when_str} do {r['do']}")
+
+
 def _print_details(raw_aut: dict[str, Any], raw_exp: dict[str, Any]) -> None:
     """Print the automaton and the experiment settings."""
     print(LINE)
@@ -124,23 +149,8 @@ def _print_details(raw_aut: dict[str, Any], raw_exp: dict[str, Any]) -> None:
         params.update(raw_exp.get("parameters", {}))
         print(f"• Active parameters : {params}")
 
-    print(f"• Rules ({len(raw_aut['rules'])} rules):")
-    for i, r in enumerate(raw_aut['rules'], 1):
-        when_str = f" when {r['when']}" if "when" in r else ""
-        prob_str = f" (probability {r['probability']})" if "probability" in r else ""
-        set_str = f" set {r['set']}" if "set" in r else ""
-        print(f"   [{i}] From '{r.get('from')}' -> '{r.get('to', '(same)')}'{when_str}{prob_str}{set_str}")
-    for variable in raw_aut.get("variables", []):
-        print(f"• Variable          : {variable['name']} ({variable['type']}, default {variable['default']})")
-    for agent_type in raw_aut.get("agent_types", []):
-        print(f"• Agent type        : {agent_type['name']} (symbol '{agent_type['symbol']}', "
-              f"can enter {agent_type['can_enter']}, attributes {agent_type.get('attributes', {})})")
-    if raw_aut.get("kind") == "agents":
-        print(f"• Agent order       : {raw_aut.get('agent_order', 'fixed')}")
-        print(f"• Agent rules ({len(raw_aut['agent_rules'])} rules):")
-        for i, r in enumerate(raw_aut["agent_rules"], 1):
-            when_str = f" when {r['when']}" if "when" in r else ""
-            print(f"   [{i}] {r['agent']}{when_str} do {r['do']}")
+    _print_cell_rules(raw_aut)
+    _print_agent_details(raw_aut)
 
     world_cfg = raw_exp["world"]
     print(f"• Grid dimensions   : {world_cfg['rows']} rows x {world_cfg['cols']} cols")
@@ -162,6 +172,26 @@ def _print_details(raw_aut: dict[str, Any], raw_exp: dict[str, Any]) -> None:
     print()
 
 
+def _print_small_grid(
+    state: dict[str, Any],
+    automaton: dict[str, Any],
+    code_to_sym: dict[int, str],
+) -> None:
+    """Print the ASCII grid with agent symbols overlaid when the grid is small."""
+    cells = state["cells"]
+    cell_rows, cell_cols = cells.shape
+    if automaton["variable_types"]:
+        return    # the values say more than a grid with a single state
+    if (cell_rows <= 10 and cell_cols <= 30) or cell_rows == 1:
+        # an agent is drawn with its symbol over the cell it stands on
+        on_cell = {(agent["row"], agent["col"]): automaton["agent_symbols"][agent["type"]]
+                   for agent in state.get("agents", [])}
+        for r in range(cell_rows):
+            line = "".join(on_cell.get((r, c), code_to_sym.get(int(cells[r, c]), "?"))
+                           for c in range(cell_cols))
+            print(f"   {line}")
+
+
 def _print_states(states: list[dict[str, Any]], automaton: dict[str, Any]) -> None:
     """Print the cell counts of every stored generation, and the grid if it is small."""
     print("\n" + LINE)
@@ -180,19 +210,7 @@ def _print_states(states: list[dict[str, Any]], automaton: dict[str, Any]) -> No
         if automaton["kind"] == "agents":
             print(f"   Agents: {_agent_counts_text(st) or 'none'}")
         _print_values(st)
-
-        cell_rows, cell_cols = cells.shape
-        if automaton["variable_types"]:
-            continue    # the values say more than a grid with a single state
-        if (cell_rows <= 10 and cell_cols <= 30) or cell_rows == 1:
-            # an agent is drawn with its symbol over the cell it stands on
-            on_cell = {(agent["row"], agent["col"]): automaton["agent_symbols"][agent["type"]]
-                       for agent in st.get("agents", [])}
-            for r in range(cell_rows):
-                line = "".join(on_cell.get((r, c), code_to_sym.get(int(cells[r, c]), "?"))
-                               for c in range(cell_cols))
-                print(f"   {line}")
-
+        _print_small_grid(st, automaton, code_to_sym)
 
 def _agent_counts_text(state: dict[str, Any]) -> str:
     """"SHEEP=40, WOLF=6": how many agents of each type."""

@@ -98,8 +98,8 @@ def test_random_agents_are_on_different_allowed_cells():
     assert len(state["agents"]) == sum(counts.values())
     assert len({(agent["row"], agent["col"]) for agent in state["agents"]}) == len(state["agents"])
     wolves = [agent for agent in state["agents"] if agent["type"] == "WOLF"]
-    assert len(wolves) == counts["WOLF"] and all(agent["attributes"] == {"energy": 10} for agent in wolves)
-
+    assert len(wolves) == counts["WOLF"]
+    assert all(agent["attributes"] == {"energy": 10} for agent in wolves)
 
 def test_random_agents_are_the_same_for_the_same_seed():
     automaton, experiment = loaded("experiments/schelling_random.json")
@@ -171,6 +171,8 @@ def test_which_agent_automata_are_deterministic():
 def test_falling_sand_becomes_stable_for_sure():
     automaton, _experiment, state, rng = start("experiments/falling_sand_pile.json", seed=0)
     answer = when_stable(automaton, state, rng, limit=100)
-    assert answer["stable"] and answer["certain"]
+    assert answer["stable"]
+    assert answer["certain"]
     cycle = find_cycle(automaton, state, np.random.default_rng(0), limit=100)
-    assert cycle["length"] == 1 and cycle["start"] == answer["generation"]
+    assert cycle["length"] == 1
+    assert cycle["start"] == answer["generation"]

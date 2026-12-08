@@ -38,23 +38,28 @@ DEFAULT_LIMIT = 10_000
 # ---------------------------------------------------------------------------
 # Deterministic or not
 # ---------------------------------------------------------------------------
-
-def is_deterministic(automaton: dict[str, Any]) -> bool:
-    """True if the next state depends only on the current one (no randomness while running)."""
+def _cell_rules_deterministic(automaton: dict[str, Any]) -> bool:
+    """True if no cell rule uses probability < 1 or random()."""
     for rule in automaton["compiled_rules"]:
         if rule["probability"] < 1:
             return False
-        for text in rule_formulas(rule):
-            if uses_random(text):
-                return False
-    if automaton.get("kind") == "agents":
-        if automaton.get("agent_order") == "random":
+        if any(uses_random(text) for text in rule_formulas(rule)):
             return False
-        # actions that pick a cell at random (random_free, anywhere, spawn) or random() in a formula
-        for rule in automaton.get("agent_rules", []):
-            if agent_rule_random_parts(rule):
-                return False
     return True
+
+
+def _agent_rules_deterministic(automaton: dict[str, Any]) -> bool:
+    """True if agent execution order and all agent rules are deterministic."""
+    if automaton.get("kind") != "agents":
+        return True
+    if automaton.get("agent_order") == "random":
+        return False
+    return not any(agent_rule_random_parts(rule) for rule in automaton.get("agent_rules", []))
+
+
+def is_deterministic(automaton: dict[str, Any]) -> bool:
+    """True if the next state depends only on the current one (no randomness while running)."""
+    return _cell_rules_deterministic(automaton) and _agent_rules_deterministic(automaton)
 
 
 # ---------------------------------------------------------------------------
