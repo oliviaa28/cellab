@@ -18,16 +18,26 @@ Layout of one dataset folder (one automaton):
 
 For the network, a grid of codes becomes one channel per state (one-hot):
 encode() does this, decode() turns the network output back into codes.
+
+encode() does this, decode() turns the network output back into codes.
+
+What goes into a dataset is written in a configuration file (datasets/configs/*.json, checked against schema/dataset.schema.json). 
+Each entry points to an existing experiment:
+         its automaton, world and initial state are used, run many times with different seeds. 
+         read_config() reads and checks such a file.
 """
 
-from __future__ import annotations
-
+import copy
 import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from cellab.conventions import PROJECT_ROOT
+from cellab.loader import load_automaton, load_experiment, read_json
+from cellab.questions import is_deterministic
+from cellab.validator import check_form, has_errors, make_issue, validate_automaton, validate_experiment
 
 SPLITS = ("train", "val", "test")
 
@@ -150,3 +160,167 @@ def load_split(folder: str | Path, split: str) -> tuple[np.ndarray, np.ndarray, 
     info = load_info(folder)
     before, after = load_pairs(folder, split)
     return encode(before, info["num_states"]), after, info
+
+
+# The configuration file
+
+
+def split_counts(simulations: int, split: dict[str, float]) -> dict[str, int]:
+    """How many whole simulations go to each part.
+
+    val and test are rounded, train gets the rest, so the three always add up
+    to the number of simulations. Example: 200 with 0.7 / 0.15 / 0.15 -> 140 / 30 / 30.
+    """
+    val = round(simulations * split["val"])
+    test = round(simulations * split["test"])
+    return {"train": simulations - val - test, "val": val, "test": test}
+
+
+def _check_proportions(config: dict) -> list:
+    issues = []
+    split = config["split"]
+    total = split["train"] + split["val"] + split["test"]
+   
+    if abs(total - 1.0) > 1e-9:
+        message = f"train + val + test must be 1, got {total:g}."
+        issues.append(make_issue("SPLIT", ["split"], message))
+        return issues
+
+    for index, entry in enumerate(config["automata"]):
+        counts = split_counts(entry["simulations"], split)
+        empty = [part for part in SPLITS if counts[part] < 1]
+        if empty:
+            message = (f"{entry['simulations']} simulations are too few: "
+                       f"{', '.join(empty)} would get no simulation")
+            issues.append(make_issue("TOO_FEW_SIMULATIONS", ["automata", index, "simulations"], message))
+    return issues
+
+
+def _random_start(raw_exp: dict) -> bool:
+    """True if the initial state changes with the seed."""
+    initial = raw_exp["initial_state"]
+    if initial["cells"]["mode"] == "random":
+        return True
+    for spec in initial.get("values", {}).values():
+        if spec["mode"] == "random":
+            return True
+    return False
+
+
+def _experiment_issue(issue: dict, index: int, experiment: str) -> dict:
+    """An issue found inside an experiment or automaton file, shown at its entry in the configuration."""
+    where = f" at {issue['where']}" if issue["where"] else ""
+    message = f"{experiment}{where}: {issue['message']}"
+    return make_issue(issue["code"], ["automata", index, "experiment"], message, issue["level"])
+
+
+def _prepare_entry(entry: dict, index: int, project_root) -> tuple[dict | None, list]:
+    """Read the experiment of one entry, apply the entry's changes and check the result.
+
+    Returns (prepared entry, issues). The prepared entry is None if there is any error.
+    """
+    path = entry["experiment"]
+    raw_exp, problem = read_json(path, project_root)
+    if problem is not None:
+        return None, [_experiment_issue(problem, index, path)]
+    if not isinstance(raw_exp, dict) or not isinstance(raw_exp.get("automaton"), str):
+        message = f"{path} is not an experiment (it needs an 'automaton' path)."
+        return None, [make_issue("SCHEMA", ["automata", index, "experiment"], message)]
+
+    raw_aut, problem = read_json(raw_exp["automaton"], project_root)
+    if problem is not None:
+        return None, [_experiment_issue(problem, index, path)]
+
+    issues = []
+    for issue in validate_automaton(raw_aut):
+        issues.append(_experiment_issue(issue, index, raw_exp["automaton"]))
+    if has_errors(issues):
+        return None, issues
+    if raw_aut["kind"] != "cells":
+        message = (f"{raw_exp['automaton']} is an automaton with agents; "
+                   f"the dataset only holds grids of cells.")
+        return None, [make_issue("AGENTS_NOT_SUPPORTED", ["automata", index, "experiment"], message)]
+
+    # the same experiment, with the size, parameters and length asked for here
+    raw_exp = copy.deepcopy(raw_exp)
+    raw_exp["world"].update(entry.get("world", {}))
+    if "parameters" in entry:
+        raw_exp["parameters"] = {**raw_exp.get("parameters", {}), **entry["parameters"]}
+    raw_exp["generations"] = entry["steps"]
+    raw_exp["storage"] = {"mode": "all"}
+    raw_exp["seed"] = 0        # every simulation gets its own seed when the data is built
+
+    for issue in validate_experiment(raw_exp, raw_aut):
+        issues.append(_experiment_issue(issue, index, path))
+    if has_errors(issues):
+        return None, issues
+
+    automaton = load_automaton(raw_aut, raw_exp)
+    experiment = load_experiment(raw_exp, automaton)
+    if is_deterministic(automaton) and not _random_start(raw_exp):
+        message = (f"{path} always starts from the same grid and {raw_exp['automaton']} has no "
+                   f"randomness, so all {entry['simulations']} simulations would be identical. "
+                   f"Use an experiment with a random initial state.")
+        issues.append(make_issue("SAME_START", ["automata", index, "experiment"], message))
+        return None, issues
+
+    prepared = {
+        "experiment_path": path,
+        "folder": Path(path).stem,
+        "simulations": entry["simulations"],
+        "steps": entry["steps"],
+        "raw_automaton": raw_aut,
+        "raw_experiment": raw_exp,
+        "automaton": automaton,
+        "experiment": experiment,
+    }
+    return prepared, issues
+
+
+def check_config(raw_config, project_root=PROJECT_ROOT) -> tuple[dict | None, list]:
+    """Check a configuration already read from JSON.
+
+    Returns (config, issues). config is None if there is any error; otherwise every
+    entry of config["automata"] also holds its loaded automaton and experiment.
+    """
+    issues = check_form(raw_config, "dataset")
+    if has_errors(issues):
+        return None, issues
+
+    issues += _check_proportions(raw_config)
+
+    seen = {}
+    for index, entry in enumerate(raw_config["automata"]):
+        folder = Path(entry["experiment"]).stem
+        
+        if folder in seen:
+            message = (f"{entry['experiment']} is used twice (also at /automata/{seen[folder]}); "
+                       f"each experiment gets one folder in the dataset.")
+            issues.append(make_issue("DUPLICATE_EXPERIMENT", ["automata", index, "experiment"], message))
+        seen.setdefault(folder, index)
+
+    prepared_entries = []
+    for index, entry in enumerate(raw_config["automata"]):
+        prepared, entry_issues = _prepare_entry(entry, index, project_root)
+        issues += entry_issues
+        prepared_entries.append(prepared)
+
+    if has_errors(issues):
+        return None, issues
+    config = {
+        "name": raw_config["name"],
+        "seed": raw_config["seed"],
+        "split": dict(raw_config["split"]),
+        "automata": prepared_entries,
+        "raw": raw_config,
+    }
+    return config, issues
+
+
+def read_config(path, project_root=PROJECT_ROOT) -> tuple[dict | None, list]:
+    """Read and check a configuration file. Returns (config, issues), like check_config."""
+    raw_config, problem = read_json(path, project_root)
+   
+    if problem is not None:
+        return None, [problem]
+    return check_config(raw_config, project_root)

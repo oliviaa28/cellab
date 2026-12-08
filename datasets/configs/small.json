@@ -1,0 +1,14 @@
+{
+  "name": "small",
+  "description": "A small dataset to start working with: two automata, a few simulations, generated in seconds.",
+  "seed": 1,
+  "split": {"train": 0.7, "val": 0.15, "test": 0.15},
+  "automata":
+   [
+    {"experiment": "experiments/rule_30_random.json", "simulations": 20, "steps": 30,
+     "world": {"cols": 64}},
+
+    {"experiment": "experiments/brians_brain_random.json", "simulations": 20, "steps": 30,
+     "world": {"rows": 32, "cols": 32}}
+  ]
+}
