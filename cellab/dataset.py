@@ -19,24 +19,25 @@ Layout of one dataset folder (one automaton):
 For the network, a grid of codes becomes one channel per state (one-hot):
 encode() does this, decode() turns the network output back into codes.
 
-encode() does this, decode() turns the network output back into codes.
-
-What goes into a dataset is written in a configuration file (datasets/configs/*.json, checked against schema/dataset.schema.json). 
-Each entry points to an existing experiment:
-         its automaton, world and initial state are used, run many times with different seeds. 
-         read_config() reads and checks such a file.
+What goes into a dataset is written in a configuration file (datasets/configs/*.json,
+checked against schema/dataset.schema.json). Each entry points to an existing
+experiment: its automaton, world and initial state are used, run many times with
+different seeds. read_config() reads and checks such a file.
 """
 
 import copy
 import json
+import zlib
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from cellab.conventions import PROJECT_ROOT
+from cellab.initial_state import create_initial_state
 from cellab.loader import load_automaton, load_experiment, read_json
 from cellab.questions import is_deterministic
+from cellab.simulation import run
 from cellab.validator import check_form, has_errors, make_issue, validate_automaton, validate_experiment
 
 SPLITS = ("train", "val", "test")
@@ -324,3 +325,29 @@ def read_config(path, project_root=PROJECT_ROOT) -> tuple[dict | None, list]:
     if problem is not None:
         return None, [problem]
     return check_config(raw_config, project_root)
+
+
+# ---------------------------------------------------------------------------
+# Running the simulations
+# ---------------------------------------------------------------------------
+
+def simulation_rng(seed: int, folder: str, number: int) -> np.random.Generator:
+    """The random generator of one simulation.
+
+    It depends on the seed of the configuration, on the automaton (by its folder
+    name, not by its place in the list, so adding an automaton changes nothing
+    for the others) and on the number of the simulation.
+    """
+    automaton_key = zlib.crc32(folder.encode("utf-8"))
+    return np.random.default_rng([seed, automaton_key, number])
+
+
+def simulate(entry: dict, seed: int, number: int) -> np.ndarray:
+    """Run simulation `number` of one configuration entry.
+
+    Returns every generation, the initial one included: shape (steps + 1, H, W).
+    """
+    rng = simulation_rng(seed, entry["folder"], number)
+    start = create_initial_state(entry["automaton"], entry["experiment"], rng)
+    result = run(entry["automaton"], start, entry["steps"], {"mode": "all"}, rng=rng)
+    return np.stack([state["cells"] for state in result["states"]])
