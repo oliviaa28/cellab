@@ -23,10 +23,16 @@ What goes into a dataset is written in a configuration file (datasets/configs/*.
 checked against schema/dataset.schema.json). Each entry points to an existing
 experiment: its automaton, world and initial state are used, run many times with
 different seeds. read_config() reads and checks such a file.
+
+build_dataset() runs the simulations and writes one folder per automaton;
+make_dataset.py is the command that does it from a configuration file.
 """
 
 import copy
+import hashlib
 import json
+import shutil
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -412,3 +418,79 @@ def collect_pairs(entry: dict, seed: int, numbers) -> tuple[np.ndarray, np.ndarr
         empty = np.zeros((0, rows, cols), dtype=np.int64)
         return empty, empty.copy(), counts
     return np.concatenate(all_before), np.concatenate(all_after), counts
+
+
+# ---------------------------------------------------------------------------
+# Writing the whole dataset
+# ---------------------------------------------------------------------------
+
+DEFAULT_OUTPUT = PROJECT_ROOT / "datasets" / "generated"
+
+
+def config_fingerprint(raw_config: dict) -> str:
+    """A short code computed from the configuration: the same configuration, the same code.
+
+    It is written in every info.json, so anyone can check that two copies of a
+    dataset were made from the same configuration.
+    """
+    text = json.dumps(raw_config, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _info(config: dict, entry: dict, parts: dict, counts: dict) -> dict:
+    """What info.json says about the data of one automaton."""
+    automaton = entry["automaton"]
+    codes = automaton["state_codes"]
+    states = sorted(codes, key=codes.get)             # names in code order: states[code]
+    world = entry["raw_experiment"]["world"]
+    return {
+        "automaton": automaton["name"],
+        "states": states,
+        "boundary": world["boundary"],
+        "outside_code": automaton["world"]["outside_code"],     # None for toroidal grids
+        "neighborhood": automaton["neighborhood"]["type"],
+        "rows": world["rows"],
+        "cols": world["cols"],
+        "experiment": entry["experiment_path"],
+        "steps": entry["steps"],
+        "max_still_pairs": entry["max_still_pairs"],
+        "simulations": {part: [numbers.start, numbers.stop] for part, numbers in parts.items()},
+        "counts": counts,
+        "seed": config["seed"],
+        "config_fingerprint": config_fingerprint(config["raw"]),
+    }
+
+
+def build_dataset(config: dict, output=DEFAULT_OUTPUT, overwrite: bool = False, report=None) -> Path:
+    """Run every simulation of a checked configuration and write the dataset.
+
+    Writes <output>/<name>/config.json (the configuration used) and, for every
+    automaton, a folder with info.json and train.npz, val.npz, test.npz.
+    An existing dataset with the same name is replaced only if overwrite is True.
+    report, if given, is called after each automaton with (folder name, info).
+    Returns the folder of the dataset.
+    """
+    output = Path(output)
+    target = output / config["name"]
+    if target.exists():
+        if not overwrite:
+            raise FileExistsError(f"{target} already exists; use overwrite to replace it.")
+        shutil.rmtree(target)        # the name only has letters, digits, _ and -, so it stays in output
+
+    target.mkdir(parents=True)
+    (target / "config.json").write_text(
+        json.dumps(config["raw"], indent=2, ensure_ascii=False), encoding="utf-8")
+
+    for entry in config["automata"]:
+        started = time.perf_counter()
+        folder = target / entry["folder"]
+        parts = split_simulations(entry["simulations"], config["split"])
+        counts = {}
+        for part, numbers in parts.items():
+            before, after, counts[part] = collect_pairs(entry, config["seed"], numbers)
+            save_split(folder, part, before, after)
+        info = _info(config, entry, parts, counts)
+        save_info(folder, info)
+        if report is not None:
+            report(entry["folder"], {**info, "seconds": time.perf_counter() - started})
+    return target

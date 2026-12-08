@@ -1,10 +1,15 @@
-"""Tests for building a dataset: running the simulations and making the pairs (cellab/dataset.py)."""
+"""Tests for building a dataset: simulations, pairs, the dataset folders and make_dataset.py."""
+
+import json
+import shutil
 
 import numpy as np
 import pytest
 
+import make_dataset
 from cellab.dataset import (
-    check_config, collect_pairs, pairs_of, read_config, simulate, simulation_rng, split_simulations,
+    build_dataset, check_config, collect_pairs, config_fingerprint, load_info, load_pairs, load_split,
+    pairs_of, read_config, simulate, simulation_rng, split_simulations,
 )
 from cellab.simulation import step
 
@@ -175,3 +180,148 @@ def test_max_still_pairs_is_read_from_the_configuration():
     })
     assert issues == []
     assert config["automata"][0]["max_still_pairs"] == 2
+
+
+# ---------------------------------------------------------------------------
+# the dataset folders
+# ---------------------------------------------------------------------------
+
+TINY = {
+    "name": "tiny", "seed": 5, "split": SPLIT,
+    "automata": [
+        {"experiment": "experiments/rule_30_random.json", "simulations": 7, "steps": 6, "world": {"cols": 16}},
+        {"experiment": "experiments/brians_brain_random.json", "simulations": 7, "steps": 6,
+         "world": {"rows": 8, "cols": 8}},
+    ],
+}
+
+
+@pytest.fixture
+def tiny():
+    config, issues = check_config(TINY)
+    assert issues == []
+    return config
+
+
+def test_build_writes_one_folder_per_automaton(tiny, tmp_path):
+    target = build_dataset(tiny, tmp_path)
+    assert target == tmp_path / "tiny"
+    assert json.loads((target / "config.json").read_text(encoding="utf-8")) == TINY
+    for folder in ("rule_30_random", "brians_brain_random"):
+        for name in ("info.json", "train.npz", "val.npz", "test.npz"):
+            assert (target / folder / name).is_file()
+
+
+def test_the_written_data_can_be_read_with_load_split(tiny, tmp_path):
+    target = build_dataset(tiny, tmp_path)
+    X, Y, info = load_split(target / "brians_brain_random", "train")
+    assert X.shape == (30, 3, 8, 8)          # 5 train simulations x 6 pairs, 3 states, 8 x 8
+    assert Y.shape == (30, 8, 8)
+    assert info["num_states"] == 3
+
+
+def test_info_describes_the_data(tiny, tmp_path):
+    target = build_dataset(tiny, tmp_path)
+    info = load_info(target / "rule_30_random")
+    assert info["automaton"] == "Rule 30"
+    assert info["states"] == ["OFF", "ON"]                    # in code order
+    assert info["boundary"] == "toroidal"
+    assert info["outside_code"] is None
+    assert info["neighborhood"] == "1d"
+    assert (info["rows"], info["cols"]) == (1, 16)
+    assert info["simulations"] == {"train": [0, 5], "val": [5, 6], "test": [6, 7]}
+    assert info["counts"]["train"] == {"simulations": 5, "pairs": 30, "still_pairs_left_out": 0}
+    assert info["seed"] == 5
+    assert info["config_fingerprint"] == config_fingerprint(TINY)
+
+
+def test_the_test_pairs_come_from_the_test_simulations(tiny, tmp_path):
+    target = build_dataset(tiny, tmp_path)
+    entry = tiny["automata"][1]
+    before, after = load_pairs(target / "brians_brain_random", "test")
+    grids = simulate(entry, tiny["seed"], 6)                  # simulation 6 is the only test one
+    assert np.array_equal(before, grids[:-1])
+    assert np.array_equal(after, grids[1:])
+
+
+def test_the_same_configuration_gives_the_same_data(tiny, tmp_path):
+    first = build_dataset(tiny, tmp_path / "first")
+    second = build_dataset(tiny, tmp_path / "second")
+    for folder in ("rule_30_random", "brians_brain_random"):
+        assert load_info(first / folder) == load_info(second / folder)
+        for part in ("train", "val", "test"):
+            for a, b in zip(load_pairs(first / folder, part), load_pairs(second / folder, part)):
+                assert np.array_equal(a, b)
+
+
+def test_another_seed_gives_other_data(tmp_path):
+    config, _ = check_config({**TINY, "seed": 6})
+    other = build_dataset(config, tmp_path / "other")
+    same, _ = check_config(TINY)
+    first = build_dataset(same, tmp_path / "first")
+    a, _ = load_pairs(first / "brians_brain_random", "train")
+    b, _ = load_pairs(other / "brians_brain_random", "train")
+    assert not np.array_equal(a, b)
+
+
+def test_an_existing_dataset_is_not_replaced_by_mistake(tiny, tmp_path):
+    build_dataset(tiny, tmp_path)
+    with pytest.raises(FileExistsError, match="already exists"):
+        build_dataset(tiny, tmp_path)
+
+
+def test_overwrite_replaces_the_whole_dataset(tiny, tmp_path):
+    target = build_dataset(tiny, tmp_path)
+    (target / "old_automaton").mkdir()                       # left from an older configuration
+    build_dataset(tiny, tmp_path, overwrite=True)
+    assert not (target / "old_automaton").exists()
+    assert (target / "rule_30_random" / "info.json").is_file()
+
+
+def test_a_fixed_boundary_is_written_with_its_outside_state(tmp_path):
+    project = tmp_path / "project"
+    (project / "automata").mkdir(parents=True)
+    (project / "experiments").mkdir()
+    shutil.copy("automata/brians_brain.json", project / "automata")
+    experiment = {
+        "format_version": "2.0",
+        "automaton": "automata/brians_brain.json",
+        "world": {"rows": 6, "cols": 6, "boundary": "fixed", "outside": {"state": "OFF"}},
+        "initial_state": {"cells": {"mode": "random", "proportions": {"FIRING": 0.3, "OFF": 0.7}}},
+        "generations": 5, "storage": {"mode": "all"}, "seed": 1,
+    }
+    (project / "experiments" / "fixed.json").write_text(json.dumps(experiment), encoding="utf-8")
+    config, issues = check_config({
+        "name": "fixed", "seed": 1, "split": SPLIT,
+        "automata": [{"experiment": "experiments/fixed.json", "simulations": 7, "steps": 3}],
+    }, project_root=project)
+    assert issues == []
+    info = load_info(build_dataset(config, tmp_path / "out") / "fixed")
+    assert info["boundary"] == "fixed"
+    assert info["states"][info["outside_code"]] == "OFF"
+
+
+# ---------------------------------------------------------------------------
+# the command
+# ---------------------------------------------------------------------------
+
+def test_the_command_builds_the_small_dataset(tmp_path, capsys):
+    assert make_dataset.main(["datasets/configs/small.json", "--output", str(tmp_path)]) == 0
+    printed = capsys.readouterr().out
+    assert "rule_30_random" in printed
+    assert "420 / 90 / 90" in printed
+    assert (tmp_path / "small" / "brians_brain_random" / "train.npz").is_file()
+
+
+def test_the_command_stops_on_a_wrong_configuration(tmp_path, capsys):
+    assert make_dataset.main(["datasets/configs/missing.json", "--output", str(tmp_path)]) == 1
+    assert "Nothing was generated" in capsys.readouterr().out
+    assert not any(tmp_path.iterdir())
+
+
+def test_the_command_asks_before_replacing(tmp_path, capsys):
+    arguments = ["datasets/configs/small.json", "--output", str(tmp_path)]
+    assert make_dataset.main(arguments) == 0
+    assert make_dataset.main(arguments) == 1
+    assert "--overwrite" in capsys.readouterr().out
+    assert make_dataset.main(arguments + ["--overwrite"]) == 0
