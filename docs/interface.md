@@ -31,7 +31,7 @@ copiaza ce le trebuie in `interface/data/`:
 
 | Fisier | Din ce | Cine il foloseste |
 |---|---|---|
-| `files.js` | `automata/*.json`, `experiments/*.json` | toate paginile |
+| `files.js` | `automata/*.json`, `experiments/*.json`, generatia 0 a experimentelor cu start aleator | toate paginile |
 | `palettes.js` | `interface/painting_palettes.json` | toate paginile |
 | `runs.js` | `runs/<folder>/` (citit cu `cellab.storage.load_run`) | Rulari salvate |
 
@@ -56,10 +56,16 @@ Link direct catre o rulare: `runs.html?rulare=<folderul rularii>`.
 `cellab/engine_cells.py` pentru cazurile simple: vecinatate Moore sau von Neumann, conditii `count`,
 `min`/`max`/`in`, `all`/`any`/`not`, formule de tipul `count(A) > count(B)` si probabilitati.
 Automatele cu agenti, cele 1D si cele cu valori numerice apar in lista ca "Doar in aplicatia Python";
-pe acestea le arata pagina Rulari salvate. Generatorul de numere aleatoare din JavaScript nu e cel din
-NumPy, deci la experimentele cu start aleator grila difera de cea din Python; pe experimentele
-deterministe (de exemplu `forest_fire_statement`, `epidemic_center`, `crystal_growth_center`)
-raspunsurile la intrebari sunt aceleasi. Editorul foloseste aceleasi coduri de eroare ca
+pe acestea le arata pagina Rulari salvate.
+
+Generatorul de numere aleatoare din JavaScript nu e cel din NumPy. Ca o pornire aleatoare sa fie
+totusi aceeasi ca in Python, `export_interface.py` scrie in `files.js` si generatia 0 a fiecarui
+experiment cu start `random`, facuta de `cellab/initial_state.py` cu seed-ul experimentului. Pagina o
+foloseste cat timp marimea, seed-ul si proportiile sunt cele din experiment; daca se schimba vreuna,
+grila se face in JavaScript. Astfel, la automatele cu reguli deterministe (de exemplu Brian's Brain,
+Cyclic, Voter) simularea din pagina si raspunsurile la intrebari sunt aceleasi ca in Python, generatie
+cu generatie. La regulile cu probabilitati, generatia 0 e aceeasi, dar pasii urmatori trag numere
+aleatoare in JavaScript, deci se despart de rularea Python; pe acestea le arata exact Rulari salvate. Editorul foloseste aceleasi coduri de eroare ca
 `cellab/validator.py`, dar verificarea completa (inclusiv schema) e doar in Python.
 
 Ce se alege in pagini (culori, modificari din editor) ramane in browser (`localStorage`); fisierele

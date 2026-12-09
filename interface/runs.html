@@ -74,15 +74,15 @@
   <main class="wall" id="wall">
     <div class="frame"><canvas id="world" aria-label="Grila automatului"></canvas><div class="tip" id="tip"></div></div>
     <div class="label" aria-live="polite">
-      <h1 id="labelTitle"></h1>
+      <h1 id="labelTitle">Rulări salvate</h1>
       <p id="labelGen"></p>
       <p id="labelCredit"></p>
     </div>
     <div class="transport">
       <div class="controls">
-        <button class="ctl" id="reset" aria-label="Înapoi la prima generație păstrată"><svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM14 3v10L6 8z"/></svg></button>
-        <button class="ctl play" id="play" aria-label="Pornește"><svg viewBox="0 0 16 16" id="playIcon"><path d="M4 2.5l10 5.5-10 5.5z"/></svg></button>
-        <button class="ctl" id="step" aria-label="Generația următoare păstrată"><svg viewBox="0 0 16 16"><path d="M2 3v10l8-5zM11 3h2v10h-2z"/></svg></button>
+        <button class="ctl" id="reset" aria-label="Înapoi la prima generație păstrată"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM14 3v10L6 8z"/></svg></button>
+        <button class="ctl play" id="play" aria-label="Pornește"><svg viewBox="0 0 16 16" id="playIcon" aria-hidden="true"><path d="M4 2.5l10 5.5-10 5.5z"/></svg></button>
+        <button class="ctl" id="step" aria-label="Generația următoare păstrată"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v10l8-5zM11 3h2v10h-2z"/></svg></button>
         <div class="gen" id="gen"></div>
         <label class="speed">Viteză <input type="range" id="speed" min="1" max="30" value="8"> <span id="speedOut">8 pe secundă</span></label>
       </div>
@@ -128,7 +128,7 @@ sel.innerHTML = RUNS.map((r, i) => `<option value="${i}">${CL.esc(r.automaton.na
 let run, A, choice, colors, frames, counts, index = 0, running = false, timer = null, lineMode = false, variable = null;
 
 /* one generation: the cells as numbers, decoded from base64 */
-const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const decode = text => Uint8Array.from(atob(text), c => c.codePointAt(0));
 
 function load(i) {
   stop();
@@ -137,7 +137,11 @@ function load(i) {
   variable = Object.keys(run.values)[0] || null;
   const raster = variable ? run.values[variable].grids.map(decode) : null;
   frames.forEach((f, k) => f.values = raster && raster[k]);
-  counts = frames.map(f => { const c = new Array(A.states.length).fill(0); for (const s of f) c[s]++; return c; });
+  counts = frames.map(f => {
+    const c = new Array(A.states.length).fill(0);
+    for (const s of f) c[s]++;
+    return c;
+  });
   lineMode = run.rows === 1;
   choice = CL.choiceFor(A);
   colors = CL.colorsFor(A, choice);
@@ -156,7 +160,7 @@ function load(i) {
 function renderFacts() {
   const e = run.experiment, w = e.world || {}, st = e.storage || {};
   const keep = { all: "toate", last: "doar ultima", every: `din ${st.every} în ${st.every}` }[st.mode] || st.mode;
-  const params = Object.entries({ ...(A.parameters || {}), ...(e.parameters || {}) }).map(([k, v]) => `${k} = ${v}`).join(", ");
+  const params = Object.entries({ ...A.parameters, ...e.parameters }).map(([k, v]) => `${k} = ${v}`).join(", ");
   $("runDesc").textContent = A.description || "";
   $("facts").innerHTML = [
     ["Experiment", e.automaton ? CL.esc(e.automaton) : "—"],

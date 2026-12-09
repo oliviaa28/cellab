@@ -27,7 +27,7 @@
   CL.setCurrent = p => localStorage.setItem("cellab.current", p);
 
   /* ---------------- colours ---------------- */
-  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const rgb = h => [1, 3, 5].map(i => Number.parseInt(h.slice(i, i + 2), 16));
   const lum = h => { const c = rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
   const dist = (a, b) => { const p = rgb(a), q = rgb(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
   const mix = (a, b, t) => "#" + rgb(a).map((v, i) => Math.round(v * (1 - t) + rgb(b)[i] * t).toString(16).padStart(2, "0")).join("");
@@ -53,7 +53,7 @@
   };
 
   /* ---------------- colour choices (kept in the browser, apart from the automaton files) ---------------- */
-  const hashName = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const hashName = s => [...s].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
   CL.savedChoices = () => { try { return JSON.parse(localStorage.getItem("cellab.choices") || "{}"); } catch (_) { return {}; } };
   CL.saveChoice = (name, choice) => { const all = CL.savedChoices(); all[name] = choice; localStorage.setItem("cellab.choices", JSON.stringify(all)); };
   CL.forgetChoice = name => { const all = CL.savedChoices(); delete all[name]; localStorage.setItem("cellab.choices", JSON.stringify(all)); };
@@ -61,8 +61,13 @@
   /* the choice in use: the saved one, else the one being edited this session, else automatic */
   CL.choiceFor = aut => {
     const saved = CL.savedChoices()[aut.name];
-    if (saved) return { ...saved, locked: { ...(saved.locked || {}) }, saved: true };
-    try { const draft = JSON.parse(sessionStorage.getItem("cellab.draft." + aut.name) || "null"); if (draft) return { ...draft, saved: false }; } catch (_) {}
+    if (saved) return { ...saved, locked: { ...saved.locked }, saved: true };
+    try {
+      const draft = JSON.parse(sessionStorage.getItem("cellab.draft." + aut.name) || "null");
+      if (draft) return { ...draft, saved: false };
+    } catch (_) {
+      /* a draft that cannot be read is ignored: the automatic choice is used */
+    }
     return { palette: CL.autoPalette(aut.name), locked: {}, saved: false, auto: true };
   };
   CL.keepDraft = (aut, choice) => sessionStorage.setItem("cellab.draft." + aut.name, JSON.stringify({ palette: choice.palette, locked: choice.locked || {} }));
@@ -98,7 +103,13 @@
   };
 
   /* ---------------- engine ---------------- */
-  CL.rng = seed => { let s = (seed >>> 0) || 1; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; };
+  CL.rng = seed => {
+    let s = (seed >>> 0) || 1;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  };
   const NB = {
     moore: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]],
     von_neumann: [[-1, 0], [0, -1], [0, 1], [1, 0]]
@@ -113,7 +124,7 @@
     if (!NB[type]) return { ok: false, why: "Automatele 1D (Rule 30, Traffic) rulează doar în aplicația Python." };
     if (aut.variables && aut.variables.length) return { ok: false, why: "Automatele cu valori numerice (grains, heat) rulează doar în aplicația Python." };
     const names = aut.states.map(s => s.name), idx = Object.fromEntries(names.map((n, i) => [n, i]));
-    const params = { ...(aut.parameters || {}), ...overrides };
+    const params = { ...aut.parameters, ...overrides };
     const val = x => typeof x === "string" ? params[x] : x;
     let why = null;
     const cond = c => {
@@ -150,11 +161,40 @@
   };
 
   /* initial state from the experiment (random / fill / pattern / manual) */
+  const fillRandom = (world, props, idx, rand) => {
+    const ent = Object.entries(props).map(([n, p]) => [idx[n], p]);
+    const total = ent.reduce((s, e) => s + e[1], 0) || 1;
+    for (let i = 0; i < world.grid.length; i++) {
+      let r = rand() * total, s = ent[ent.length - 1][0];
+      for (const [id, p] of ent) {
+        if (r < p) { s = id; break; }
+        r -= p;
+      }
+      world.grid[i] = s;
+    }
+  };
+  /* the pattern at its position, or in the centre when the page changed the size of the world */
+  const fillPattern = (world, init, idx, sym, sameSize) => {
+    const { cols } = world, pat = init.pattern;
+    world.grid.fill(idx[init.background] || 0);
+    let [r0, c0] = init.position || [0, 0];
+    if (!sameSize) {
+      r0 = Math.floor((world.rows - pat.length) / 2);
+      c0 = Math.floor((cols - pat[0].length) / 2);
+    }
+    pat.forEach((line, y) => [...line].forEach((ch, x) => {
+      if (sym[ch] !== undefined) world.grid[(r0 + y) * cols + c0 + x] = sym[ch];
+    }));
+  };
+  const fillManual = (world, init, sym) => {
+    init.grid.forEach((line, y) => [...line].forEach((ch, x) => { world.grid[y * world.cols + x] = sym[ch] || 0; }));
+  };
+
   CL.initWorld = function (aut, exp, opts = {}) {
-    const comp = opts.comp, names = aut.states.map(s => s.name), idx = Object.fromEntries(names.map((n, i) => [n, i]));
+    const names = aut.states.map(s => s.name), idx = Object.fromEntries(names.map((n, i) => [n, i]));
     const sym = Object.fromEntries(aut.states.map((s, i) => [s.symbol, i]));
-    const w = (exp && exp.world) || { rows: 40, cols: 40, boundary: "toroidal" };
-    const init = (exp && exp.initial_state && exp.initial_state.cells) || { mode: "random", proportions: Object.fromEntries(names.map(n => [n, 1 / names.length])) };
+    const w = exp?.world || { rows: 40, cols: 40, boundary: "toroidal" };
+    const init = exp?.initial_state?.cells || { mode: "random", proportions: Object.fromEntries(names.map(n => [n, 1 / names.length])) };
     let rows = w.rows, cols = w.cols;
     if (init.mode !== "manual" && opts.size) rows = cols = opts.size;
     const world = {
@@ -162,54 +202,73 @@
       boundary: opts.boundary || (w.boundary === "fixed" ? "fixed" : "toroidal"),
       outside: w.outside && idx[w.outside.state] !== undefined ? idx[w.outside.state] : 0
     };
-    const rand = CL.rng(opts.seed !== undefined ? opts.seed : (exp && exp.seed) || 1);
-    world.rand = rand;
-    if (init.mode === "random") {
-      const props = opts.proportions || init.proportions;
-      const ent = Object.entries(props).map(([n, p]) => [idx[n], p]);
-      const total = ent.reduce((s, e) => s + e[1], 0) || 1;
-      for (let i = 0; i < world.grid.length; i++) {
-        let r = rand() * total, s = ent[ent.length - 1][0];
-        for (const [id, p] of ent) { if (r < p) { s = id; break; } r -= p; }
-        world.grid[i] = s;
-      }
-    } else if (init.mode === "fill") world.grid.fill(idx[init.state] || 0);
-    else if (init.mode === "pattern") {
-      world.grid.fill(idx[init.background] || 0);
-      const pat = init.pattern, ph = pat.length, pw = pat[0].length;
-      let [r0, c0] = init.position || [0, 0];
-      if (rows !== w.rows || cols !== w.cols) { r0 = Math.floor((rows - ph) / 2); c0 = Math.floor((cols - pw) / 2); }
-      pat.forEach((line, y) => [...line].forEach((ch, x) => { if (sym[ch] !== undefined) world.grid[(r0 + y) * cols + c0 + x] = sym[ch]; }));
-    } else if (init.mode === "manual") {
-      init.grid.forEach((line, y) => [...line].forEach((ch, x) => { world.grid[y * cols + x] = sym[ch] || 0; }));
-    }
+    world.rand = CL.rng(opts.seed ?? (exp?.seed || 1));
+    const python = init.mode === "random" && CL.pythonStart(exp, world, opts);
+    if (python) world.grid = python;
+    else if (init.mode === "random") fillRandom(world, opts.proportions || init.proportions, idx, world.rand);
+    else if (init.mode === "fill") world.grid.fill(idx[init.state] || 0);
+    else if (init.mode === "pattern") fillPattern(world, init, idx, sym, rows === w.rows && cols === w.cols);
+    else if (init.mode === "manual") fillManual(world, init, sym);
     world.mode = init.mode;
     return world;
   };
 
+  /* generation 0 of a random start, as built by Python (export_interface.py), if nothing was
+     changed in the page: same size, same seed, same proportions. Otherwise null. */
+  CL.pythonStart = function (exp, world, opts) {
+    const starts = FILES.random_starts || {}, text = JSON.stringify(exp);
+    const path = Object.keys(starts).find(p => FILES.experiments[p] && JSON.stringify(JSON.parse(FILES.experiments[p])) === text);
+    if (!path) return null;
+    const start = starts[path], init = exp.initial_state.cells, props = opts.proportions || init.proportions;
+    if (start.rows !== world.rows || start.cols !== world.cols) return null;
+    if (opts.seed !== undefined && opts.seed !== exp.seed) return null;
+    if (Object.keys(init.proportions).some(n => props[n] !== init.proportions[n])) return null;
+    return Uint8Array.from(atob(start.cells), c => c.codePointAt(0));
+  };
+
+  /* how many neighbours of (y, x) are in each state, written into n */
+  const countNeighbours = (world, nb, y, x, n) => {
+    const { rows, cols, grid } = world;
+    n.fill(0);
+    for (const [dy, dx] of nb) {
+      let yy = y + dy, xx = x + dx;
+      if (world.boundary === "toroidal") {
+        yy = (yy + rows) % rows;
+        xx = (xx + cols) % cols;
+        n[grid[yy * cols + xx]]++;
+      } else if (yy < 0 || xx < 0 || yy >= rows || xx >= cols) {
+        n[world.outside]++;
+      } else {
+        n[grid[yy * cols + xx]]++;
+      }
+    }
+  };
+  /* the first rule that applies decides the next state; with none, the cell stays as it is */
+  const nextState = (s, n, rules, rand) => {
+    for (const r of rules) {
+      if (r.from && !r.from.has(s)) continue;
+      if (!r.when(n)) continue;
+      if (r.p < 1 && rand() >= r.p) continue;
+      return r.to;
+    }
+    return s;
+  };
+
   CL.step = function (world, comp) {
     const { rows, cols, grid } = world, next = new Uint8Array(grid.length), n = new Array(comp.k);
-    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-      n.fill(0);
-      for (const [dy, dx] of comp.nb) {
-        let yy = y + dy, xx = x + dx;
-        if (world.boundary === "toroidal") { yy = (yy + rows) % rows; xx = (xx + cols) % cols; n[grid[yy * cols + xx]]++; }
-        else if (yy < 0 || xx < 0 || yy >= rows || xx >= cols) n[world.outside]++;
-        else n[grid[yy * cols + xx]]++;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        countNeighbours(world, comp.nb, y, x, n);
+        next[y * cols + x] = nextState(grid[y * cols + x], n, comp.rules, world.rand);
       }
-      const s = grid[y * cols + x];
-      let out = s;
-      for (const r of comp.rules) {
-        if (r.from && !r.from.has(s)) continue;
-        if (!r.when(n)) continue;
-        if (r.p < 1 && world.rand() >= r.p) continue;
-        out = r.to; break;
-      }
-      next[y * cols + x] = out;
     }
     world.grid = next;
   };
-  CL.counts = (world, k) => { const c = new Array(k).fill(0); for (const s of world.grid) c[s]++; return c; };
+  CL.counts = (world, k) => {
+    const c = new Array(k).fill(0);
+    for (const s of world.grid) c[s]++;
+    return c;
+  };
   CL.fingerprint = grid => { let h = 0x811c9dc5; for (let i = 0; i < grid.length; i++) { h ^= grid[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, "0"); };
 
   CL.drawGrid = (canvas, world, colors, cell) => {
@@ -219,7 +278,9 @@
     x.fillStyle = colors[0]; x.fillRect(0, 0, canvas.width, canvas.height);
     for (let s = 1; s < colors.length; s++) {
       x.fillStyle = colors[s];
-      for (let i = 0; i < grid.length; i++) if (grid[i] === s) x.fillRect((i % cols) * cell, Math.floor(i / cols) * cell, cell, cell);
+      for (let i = 0; i < grid.length; i++) {
+        if (grid[i] === s) x.fillRect((i % cols) * cell, Math.floor(i / cols) * cell, cell, cell);
+      }
     }
   };
 
@@ -227,10 +288,13 @@
   CL.topBar = (active, fileHtml = "") => {
     const links = [["Simulare", "index.html"], ["Editor", "editor.html"], ["Palete", "palettes.html"], ["Întrebări", "questions.html"], ["Rulări salvate", "runs.html"], ["Set de date", null]];
     const el = document.createElement("header"); el.className = "top";
+    const link = ([t, h]) => {
+      if (!h) return `<a class="later" aria-disabled="true" title="Pagina asta nu e făcută încă">${t}</a>`;
+      const current = t === active ? ' aria-current="page"' : "";
+      return `<a href="${h}"${current}>${t}</a>`;
+    };
     el.innerHTML = `<a class="brand" href="index.html">Cel<em>Lab</em></a>
-      <nav class="nav" aria-label="Secțiuni">${links.map(([t, h]) => h
-        ? `<a href="${h}"${t === active ? ' aria-current="page"' : ""}>${t}</a>`
-        : `<a class="later" aria-disabled="true" title="Pagina asta nu e făcută încă">${t}</a>`).join("")}</nav>
+      <nav class="nav" aria-label="Secțiuni">${links.map(link).join("")}</nav>
       <div class="file" id="topFile">${fileHtml}</div>`;
     document.body.prepend(el);
   };
@@ -240,5 +304,5 @@
     if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.append(t); }
     t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 1800);
   };
-  CL.esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  CL.esc = s => String(s).replaceAll(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 })();

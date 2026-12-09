@@ -151,3 +151,30 @@ def test_a_run_too_big_for_the_page_is_skipped(saved, output, monkeypatch, capsy
     assert export_interface.main([]) == 0
     assert read_js(output / "runs.js", "CELLAB_RUNS") == []
     assert "too many stored cells" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# random starts
+# ---------------------------------------------------------------------------
+
+def test_a_random_start_is_the_generation_0_of_the_python_run():
+    files = export_interface.project_files()
+    starts = export_interface.random_starts(files["experiments"])
+    assert "experiments/brians_brain_random.json" in starts
+    assert "experiments/forest_fire_statement.json" not in starts    # not random: the page builds it the same
+    loaded = load_files("experiments/brians_brain_random.json")
+    experiment = loaded["experiment"]
+    state = create_initial_state(loaded["automaton"], experiment, np.random.default_rng(experiment["seed"]))
+    start = starts["experiments/brians_brain_random.json"]
+    assert np.array_equal(decode(start["cells"], (start["rows"], start["cols"])), state["cells"])
+
+
+def test_an_experiment_with_errors_has_no_random_start(tmp_path):
+    (tmp_path / "automata").mkdir()
+    (tmp_path / "automata" / "bad.json").write_text('{"name": "bad"}', encoding="utf-8")
+    experiment = {"format_version": "2.0", "automaton": "automata/bad.json",
+                  "initial_state": {"cells": {"mode": "random", "proportions": {"A": 1}}}}
+    texts = {"experiments/bad.json": json.dumps(experiment)}
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "bad.json").write_text(texts["experiments/bad.json"], encoding="utf-8")
+    assert export_interface.random_starts(texts, tmp_path) == {}

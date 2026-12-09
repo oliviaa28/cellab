@@ -59,7 +59,7 @@
     <h2>De unde pornim</h2>
     <div class="field"><label for="exp">Experimentul</label><select id="exp"></select></div>
     <div class="frame"><canvas id="startGrid" aria-label="Grila de la generația 0"></canvas></div>
-    <div class="label"><h3 id="expName"></h3><p id="expGrid"></p><p id="expCredit"></p></div>
+    <div class="label"><h3 id="expName">Experimentul</h3><p id="expGrid"></p><p id="expCredit"></p></div>
     <dl class="facts" id="facts"></dl>
     <div class="legend" id="legend"></div>
     <p class="limit">Caut cel mult <input type="number" id="limit" value="2000" min="10" max="20000" aria-label="Numărul maxim de generații verificate"> generații.</p>
@@ -105,7 +105,7 @@ CL.topBar("Întrebări");
 
 const autos = Object.fromEntries(CL.automata().filter(a => a.data).map(a => [a.path, a.data]));
 const exps = CL.experiments().filter(e => e.data && autos[e.data.automaton] && CL.compile(autos[e.data.automaton]).ok);
-$("exp").innerHTML = exps.map(e => `<option value="${e.path}">${CL.esc(e.path.replace("experiments/", "").replace(".json", "").replace(/_/g, " "))}</option>`).join("");
+$("exp").innerHTML = exps.map(e => `<option value="${e.path}">${CL.esc(e.path.replace("experiments/", "").replace(".json", "").replaceAll("_", " "))}</option>`).join("");
 
 let A, X, comp, colors, choice, start;
 
@@ -130,7 +130,7 @@ function load(path) {
 }
 function defaultPattern() {
   /* a 2x2 piece of the starting grid that is not all one state, so the demo has something to look for */
-  const sym = A.states.map(s => s.symbol), g = start.grid, c = start.cols;
+  const sym = A.states.map(s => s.symbol);
   const last = A.states.length > 1 ? sym[sym.length - 1] : sym[0];
   return (last + last + "\n" + last + last);
 }
@@ -145,11 +145,15 @@ function draw(canvas, grid, px, mark) {
 
 /* ---------- the same walk as cellab/questions.py ---------- */
 function fresh() { return { ...start, grid: start.grid.slice(), rand: CL.initWorld(A, X, { comp }).rand }; }
-const same = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+const same = (a, b) => a.every((v, i) => v === b[i]);
 function walk(limit, stop) {
   const w = fresh(), seen = new Map();
-  const remember = (g, gen) => { const k = CL.fingerprint(g); if (!seen.has(k)) seen.set(k, []); seen.get(k).push({ gen, grid: g.slice() }); };
-  const lookup = g => { const l = seen.get(CL.fingerprint(g)); return l ? (l.find(x => same(x.grid, g)) || null) : null; };
+  const remember = (g, gen) => {
+    const k = CL.fingerprint(g);
+    if (!seen.has(k)) seen.set(k, []);
+    seen.get(k).push({ gen, grid: g.slice() });
+  };
+  const lookup = g => (seen.get(CL.fingerprint(g)) || []).find(x => same(x.grid, g)) || null;
   remember(w.grid, 0);
   for (let s = 1; s <= limit; s++) {
     CL.step(w, comp);
@@ -170,20 +174,30 @@ function stateAfter(n) {
 }
 function observedRepeat(limit) {
   const w = fresh(), seen = new Map([[CL.fingerprint(w.grid), 0]]);
-  for (let s = 1; s <= limit; s++) { CL.step(w, comp); const k = CL.fingerprint(w.grid); if (seen.has(k)) return { start: seen.get(k), length: s - seen.get(k), steps: s }; seen.set(k, s); }
+  for (let s = 1; s <= limit; s++) {
+    CL.step(w, comp);
+    const k = CL.fingerprint(w.grid);
+    if (seen.has(k)) return { start: seen.get(k), length: s - seen.get(k), steps: s };
+    seen.set(k, s);
+  }
   return null;
 }
 function findCycle(limit) {
-  if (!comp.deterministic) { const o = observedRepeat(limit); return o ? { cycle: true, ...o, certain: false } : { cycle: false, certain: false, steps: limit }; }
+  if (!comp.deterministic) {
+    const o = observedRepeat(limit);
+    return o ? { cycle: true, ...o, certain: false } : { cycle: false, certain: false, steps: limit };
+  }
   const r = walk(limit);
   return r.repeat ? { cycle: true, start: r.repeat[0], length: r.repeat[1] - r.repeat[0], certain: true, steps: r.steps } : { cycle: false, certain: false, steps: limit };
 }
+/* does the pattern p sit in grid g with its top-left corner at (r, c)? */
+const fitsAt = (p, g, r, c) => p.every((row, y) => row.every((v, x) => g[(r + y) * start.cols + c + x] === v));
 function whereIs(p, g) {
   const ph = p.length, pw = p[0].length;
-  for (let r = 0; r + ph <= start.rows; r++) for (let c = 0; c + pw <= start.cols; c++) {
-    let ok = true;
-    for (let y = 0; y < ph && ok; y++) for (let x = 0; x < pw; x++) if (g[(r + y) * start.cols + c + x] !== p[y][x]) { ok = false; break; }
-    if (ok) return { r, c, h: ph, w: pw };
+  for (let r = 0; r + ph <= start.rows; r++) {
+    for (let c = 0; c + pw <= start.cols; c++) {
+      if (fitsAt(p, g, r, c)) return { r, c, h: ph, w: pw };
+    }
   }
   return null;
 }
@@ -201,10 +215,15 @@ const number = id => { const v = +$(id).value; return Number.isInteger(v) && v >
 
 const answer = {
   1() {
-    const n = number("n1"); if (n === null) return fail(1, "Numărul de generații trebuie să fie un întreg, 0 sau mai mare.");
+    const n = number("n1");
+    if (n === null) return fail(1, "Numărul de generații trebuie să fie un întreg, 0 sau mai mare.");
     if (n > 200000) return fail(1, "Alege cel mult 200.000 de generații.");
     const r = stateAfter(n);
-    const how = r.shortcut ? `Am calculat ${fmt(r.simulated)} generații. ${r.period === 1 ? `De la generația ${r.first} grila nu se mai schimbă` : `De la generația ${r.first} grila se repetă la fiecare ${r.period} generații`}, așa că restul le-am sărit.` : `Am calculat toate cele ${fmt(r.simulated)} generații.`;
+    let how = `Am calculat toate cele ${fmt(r.simulated)} generații.`;
+    if (r.shortcut) {
+      const repeat = r.period === 1 ? "grila nu se mai schimbă" : `grila se repetă la fiecare ${r.period} generații`;
+      how = `Am calculat ${fmt(r.simulated)} generații. De la generația ${r.first} ${repeat}, așa că restul le-am sărit.`;
+    }
     show(1, `<div class="label"><h3>Generația ${fmt(n)}</h3><p>${how}</p>${sure(comp.deterministic)}</div>`, r.grid);
   },
   2() {
@@ -212,16 +231,25 @@ const answer = {
     if (comp.deterministic) {
       const c = findCycle(L);
       if (!c.cycle) return show(2, `<div class="label"><h3>Încă se schimbă</h3><p>În ${fmt(L)} generații nu s-a repetat nicio grilă. Mărește limita din stânga ca să caut mai departe.</p></div>`);
-      if (c.length === 1) { const g = stateAfter(c.start).grid; return show(2, `<div class="label"><h3>La generația ${fmt(c.start)}</h3><p>De aici încolo grila rămâne exact așa.</p>${sure(true)}</div>`, g); }
+      if (c.length === 1) {
+        const g = stateAfter(c.start).grid;
+        return show(2, `<div class="label"><h3>La generația ${fmt(c.start)}</h3><p>De aici încolo grila rămâne exact așa.</p>${sure(true)}</div>`, g);
+      }
       return show(2, `<div class="label"><h3>Niciodată</h3><p>Nu se oprește: de la generația ${fmt(c.start)} intră într-un ciclu de ${c.length} generații care se repetă la nesfârșit.</p>${sure(true)}</div>`);
     }
-    const w = fresh(); let prev = CL.fingerprint(w.grid);
-    for (let s = 1; s <= L; s++) { CL.step(w, comp); const k = CL.fingerprint(w.grid); if (k === prev) return show(2, `<div class="label"><h3>La generația ${fmt(s - 1)}</h3><p>Două generații la rând au ieșit la fel.</p>${sure(false)}</div>`, w.grid); prev = k; }
+    const w = fresh();
+    let prev = CL.fingerprint(w.grid);
+    for (let s = 1; s <= L; s++) {
+      CL.step(w, comp);
+      const k = CL.fingerprint(w.grid);
+      if (k === prev) return show(2, `<div class="label"><h3>La generația ${fmt(s - 1)}</h3><p>Două generații la rând au ieșit la fel.</p>${sure(false)}</div>`, w.grid);
+      prev = k;
+    }
     show(2, `<div class="label"><h3>Încă se schimbă</h3><p>S-a schimbat în fiecare din cele ${fmt(L)} generații.</p>${sure(false)}</div>`);
   },
   3() {
     const sym = Object.fromEntries(A.states.map((s, i) => [s.symbol, i]));
-    const rows = $("pat").value.split("\n").map(r => r.replace(/\r/g, "")).filter(r => r.length);
+    const rows = $("pat").value.split("\n").map(r => r.replaceAll("\r", "")).filter(r => r.length);
     if (!rows.length) return fail(3, "Scrie un model de căutat.");
     if (new Set(rows.map(r => r.length)).size > 1) return fail(3, "Toate rândurile modelului trebuie să aibă aceeași lungime.");
     const bad = [...rows.join("")].find(ch => sym[ch] === undefined);
@@ -231,12 +259,16 @@ const answer = {
     let pos = whereIs(p, start.grid);
     if (pos) return show(3, `<div class="label"><h3>Da, chiar de la început</h3><p>Apare la generația 0, cu colțul din stânga-sus în rândul ${pos.r}, coloana ${pos.c}.</p></div>`, start.grid, pos);
     const r = walk(limit(), g => !!whereIs(p, g));
-    if (r.stopped) { pos = whereIs(p, r.world.grid); return show(3, `<div class="label"><h3>Da, la generația ${fmt(r.steps)}</h3><p>Colțul din stânga-sus e în rândul ${pos.r}, coloana ${pos.c}.</p>${sure(comp.deterministic)}</div>`, r.world.grid, pos); }
+    if (r.stopped) {
+      pos = whereIs(p, r.world.grid);
+      return show(3, `<div class="label"><h3>Da, la generația ${fmt(r.steps)}</h3><p>Colțul din stânga-sus e în rândul ${pos.r}, coloana ${pos.c}.</p>${sure(comp.deterministic)}</div>`, r.world.grid, pos);
+    }
     if (r.repeat) return show(3, `<div class="label"><h3>Niciodată</h3><p>Automatul a intrat într-un ciclu la generația ${fmt(r.repeat[0])}, deci am văzut deja toate grilele care pot urma. Modelul nu e în niciuna.</p>${sure(true)}</div>`);
     show(3, `<div class="label"><h3>Nu, în ${fmt(limit())} generații</h3><p>N-a apărut până acum. Mărește limita din stânga ca să caut mai departe.</p></div>`);
   },
   4() {
-    const n = number("n4"); if (n === null) return fail(4, "Numărul de generații trebuie să fie un întreg, 0 sau mai mare.");
+    const n = number("n4");
+    if (n === null) return fail(4, "Numărul de generații trebuie să fie un întreg, 0 sau mai mare.");
     if (n > 200000) return fail(4, "Alege cel mult 200.000 de generații.");
     const name = $("s4").value, code = A.states.findIndex(s => s.name === name), r = stateAfter(n);
     const count = r.grid.reduce((s, v) => s + (v === code), 0), total = r.grid.length;
@@ -245,11 +277,18 @@ const answer = {
   5() {
     const c = findCycle(limit());
     if (!c.cycle) return show(5, `<div class="label"><h3>Nu, în ${fmt(limit())} generații</h3><p>Nicio grilă nu s-a repetat. Mărește limita din stânga ca să caut mai departe.</p></div>`);
-    const w = fresh(); for (let i = 0; i < c.start; i++) CL.step(w, comp);
-    const frames = []; for (let i = 0; i < Math.min(c.length, 8); i++) { frames.push({ gen: c.start + i, grid: w.grid.slice() }); CL.step(w, comp); }
+    const w = fresh();
+    for (let i = 0; i < c.start; i++) CL.step(w, comp);
+    const frames = [];
+    for (let i = 0; i < Math.min(c.length, 8); i++) {
+      frames.push({ gen: c.start + i, grid: w.grid.slice() });
+      CL.step(w, comp);
+    }
     const what = c.length === 1 ? `De la generația ${fmt(c.start)} grila nu se mai schimbă. Asta e un ciclu de lungime 1.` : `De la generația ${fmt(c.start)} grila se repetă la fiecare ${c.length} generații.`;
     const a = $("a5");
-    a.innerHTML = `<div class="label"><h3>Da</h3><p>${what}</p>${sure(c.certain)}</div><div class="cycle">${frames.map(() => "<figure><canvas></canvas><figcaption></figcaption></figure>").join("")}${c.length > 8 ? `<span class="limit">și încă ${c.length - 8}</span>` : ""}</div>`;
+    const figures = "<figure><canvas></canvas><figcaption></figcaption></figure>".repeat(frames.length);
+    const more = c.length > 8 ? `<span class="limit">și încă ${c.length - 8}</span>` : "";
+    a.innerHTML = `<div class="label"><h3>Da</h3><p>${what}</p>${sure(c.certain)}</div><div class="cycle">${figures}${more}</div>`;
     a.querySelectorAll("figure").forEach((f, i) => { draw(f.querySelector("canvas"), frames[i].grid, 64); f.querySelector("figcaption").textContent = frames[i].gen; });
     a.classList.add("show");
   }

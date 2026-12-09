@@ -32,7 +32,8 @@
   .intro h1 { font: 600 44px/1.05 var(--serif); margin: 0 0 10px; letter-spacing: -0.01em; }
   .intro p { margin: 0; color: var(--text-2); max-width: 62ch; }
   .controls { display: flex; flex-direction: column; gap: 6px; }
-  .controls label { color: var(--text-2); font-size: 12px; font-weight: 500; }
+  .controls legend { color: var(--text-2); font-size: 12px; font-weight: 500; padding: 0; margin-bottom: 6px; }
+  fieldset.controls { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
   .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
   .seg button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: var(--muted); font-weight: 500; font-size: 12px; cursor: pointer; }
   .seg a { padding: 6px 12px; border-radius: 6px; color: var(--muted); font-weight: 500; font-size: 12px; text-decoration: none; }
@@ -89,7 +90,7 @@
   .label .btn { align-self: flex-start; margin-top: 10px; background: #fff; border-color: #C9CBD2; color: #1C1D21; }
 
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
-    background: var(--raised); border: 1px solid var(--border-strong); padding: 10px 14px; border-radius: 10px; transition: .2s; }
+    background: var(--raised); border: 1px solid var(--border-strong); padding: 10px 14px; border-radius: 10px; transition: opacity .2s, transform .2s; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
   @media (prefers-reduced-motion: reduce) {
@@ -115,25 +116,25 @@
     <h1>Palete din picturi</h1>
     <p>Fiecare paletă are 6 culori luate dintr-o pictură celebră. Grila arată cum ar arăta automatul cu paleta respectivă. Întoarce cardul ca să vezi pictura. Dă click pe o culoare ca să copiezi codul ei.</p>
   </div>
-  <div class="controls">
-    <label id="preview-label">Previzualizare pe</label>
-    <div class="seg" role="group" aria-labelledby="preview-label" id="automaton">
+  <fieldset class="controls">
+    <legend>Previzualizare pe</legend>
+    <div class="seg" id="automaton">
       <button data-kind="cyclic" aria-pressed="true">Cyclic (6 stări)</button>
       <button data-kind="forest" aria-pressed="false">Forest Fire (3 stări)</button>
       <button data-kind="sand" aria-pressed="false">Sandpile (valori)</button>
     </div>
-  </div>
+  </fieldset>
 </section>
 
 <main class="grid" id="grid"></main>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<output class="toast" id="toast" aria-live="polite"></output>
 
 <script src="data/palettes.js"></script>
 <script>
 const PALETTES = window.PALETTES;
 
 /* ---------- colors ---------- */
-const rgb = h => [1,3,5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgb = h => [1,3,5].map(i => Number.parseInt(h.slice(i, i + 2), 16));
 const lum = h => { const [r,g,b] = rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126*r + .7152*g + .0722*b; };
 const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
 const dist = (a, b) => { const p = rgb(a), q = rgb(b); return Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); };
@@ -157,29 +158,45 @@ function pickDistinct(colors, k) {
 const byLum = cs => cs.slice().sort((a, b) => lum(a) - lum(b));
 
 /* ---------- tiny automaton snapshots ---------- */
-function rng(seed) { let s = seed >>> 0; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
 const W = 48, H = 32;
+/* the state of cell (x, y) in each preview; r is the random generator */
+const previewCell = {
+  cyclic(x, y, r) {
+    const cx = W * .5, cy = H * .5, a = Math.atan2(y - cy, x - cx), d = Math.hypot(x - cx, y - cy);
+    const noise = r() < .06 ? 1 : 0;
+    return Math.floor((a / (2 * Math.PI) + 1) * 6 + d * .38 + noise) % 6;
+  },
+  /* a burnt patch (0), ringed by fire (2), in a forest (1) */
+  forest(x, y, r) {
+    const d = Math.hypot(x - W * .45, y - H * .52) + (r() - .5) * 2.2 + 1.6 * Math.sin(x * .5 + y * .2);
+    const R = 11, p = r();
+    if (d < R - 2) return p < .1 ? 1 : 0;
+    if (d < R) return p < .72 ? 2 : 1;
+    return p < .6 ? 1 : 0;
+  },
+  sand(x, y, r) {
+    const d = Math.hypot(x - W * .5, y - H * .5);
+    return Math.max(0, Math.min(5, Math.floor(5.6 - d * .36 + (r() - .5) * .9)));
+  }
+};
 function snapshot(kind, seed) {
-  const r = rng(seed), g = new Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let s;
-    if (kind === "cyclic") {
-      const cx = W * .5, cy = H * .5, a = Math.atan2(y - cy, x - cx), d = Math.hypot(x - cx, y - cy);
-      s = Math.floor(((a / (2 * Math.PI) + 1) * 6 + d * .38 + (r() < .06 ? 1 : 0))) % 6;
-    } else if (kind === "forest") {
-      const d = Math.hypot(x - W * .45, y - H * .52) + (r() - .5) * 2.2 + 1.6 * Math.sin(x * .5 + y * .2);
-      const R = 11;
-      s = d < R - 2 ? (r() < .1 ? 1 : 0) : d < R ? (r() < .72 ? 2 : 1) : (r() < .6 ? 1 : 0);
-    } else {
-      const d = Math.hypot(x - W * .5, y - H * .5);
-      s = Math.max(0, Math.min(5, Math.floor(5.6 - d * .36 + (r() - .5) * .9)));
-    }
-    g[y * W + x] = s;
+  const r = rng(seed), g = new Array(W * H), cell = previewCell[kind];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) g[y * W + x] = cell(x, y, r);
   }
   return g;
 }
 function draw(canvas, kind, colors, seed) {
-  const map = kind === "forest" ? pickDistinct(colors, 3) : kind === "sand" ? byLum(colors) : colors;
+  let map = colors;
+  if (kind === "forest") map = pickDistinct(colors, 3);
+  else if (kind === "sand") map = byLum(colors);
   const ctx = canvas.getContext("2d"), cell = 6;
   canvas.width = W * cell; canvas.height = H * cell;
   const g = snapshot(kind, seed);
@@ -196,7 +213,7 @@ const grid = document.getElementById("grid");
 const toast = document.getElementById("toast");
 let kind = "cyclic", activeId = "starry_night", toastTimer;
 const say = msg => { toast.textContent = msg; toast.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove("show"), 1800); };
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = s => String(s).replaceAll(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function rolesHtml(p) {
   if (kind === "forest") {

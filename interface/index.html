@@ -129,15 +129,15 @@
   <main class="wall" id="wall">
     <div class="frame"><canvas id="world" aria-label="Grila automatului"></canvas><div class="tip" id="tip"></div></div>
     <div class="label" aria-live="polite">
-      <h1 id="labelTitle"></h1>
+      <h1 id="labelTitle">Simulare</h1>
       <p id="labelGen"></p>
       <p id="labelCredit"></p>
     </div>
     <div class="transport">
       <div class="controls">
-        <button class="ctl" id="reset" aria-label="Înapoi la generația 0"><svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM14 3v10L6 8z"/></svg></button>
-        <button class="ctl play" id="play" aria-label="Pornește"><svg viewBox="0 0 16 16" id="playIcon"><path d="M4 2.5l10 5.5-10 5.5z"/></svg></button>
-        <button class="ctl" id="step" aria-label="Un pas"><svg viewBox="0 0 16 16"><path d="M2 3v10l8-5zM11 3h2v10h-2z"/></svg></button>
+        <button class="ctl" id="reset" aria-label="Înapoi la generația 0"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM14 3v10L6 8z"/></svg></button>
+        <button class="ctl play" id="play" aria-label="Pornește"><svg viewBox="0 0 16 16" id="playIcon" aria-hidden="true"><path d="M4 2.5l10 5.5-10 5.5z"/></svg></button>
+        <button class="ctl" id="step" aria-label="Un pas"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v10l8-5zM11 3h2v10h-2z"/></svg></button>
         <div class="gen" id="gen"></div>
         <label class="speed">Viteză <input type="range" id="speed" min="1" max="30" value="12"> <span id="speedOut">12 pe secundă</span></label>
       </div>
@@ -189,8 +189,10 @@ CL.topBar("Simulare");
 const all = CL.automata().filter(a => a.data);
 const runnable = all.filter(a => CL.compile(a.data).ok);
 const sel = $("automaton");
-sel.innerHTML = `<optgroup label="Rulează în pagină">${runnable.map(a => `<option value="${a.path}">${CL.esc(a.data.name)}</option>`).join("")}</optgroup>` +
-  `<optgroup label="Doar în aplicația Python">${all.filter(a => !runnable.includes(a)).map(a => `<option value="${a.path}" disabled>${CL.esc(a.data.name)}</option>`).join("")}</optgroup>`;
+const option = (a, disabled) => `<option value="${a.path}"${disabled ? " disabled" : ""}>${CL.esc(a.data.name)}</option>`;
+const inPage = runnable.map(a => option(a, false)).join("");
+const pythonOnly = all.filter(a => !runnable.includes(a)).map(a => option(a, true)).join("");
+sel.innerHTML = `<optgroup label="Rulează în pagină">${inPage}</optgroup><optgroup label="Doar în aplicația Python">${pythonOnly}</optgroup>`;
 
 let entry, A, exp, comp, world, choice, colors, gen = 0, history = [], frames = [], running = false, timer = null;
 let overrides = {}, proportions = null, boundary = "toroidal", openState = null;
@@ -201,7 +203,7 @@ function load(path) {
   const e = CL.experimentFor(entry.path); exp = e && e.data;
   $("topFile").innerHTML = `<span>${e ? e.path : entry.path}</span><span class="ok">valid</span>`;
   $("autDesc").textContent = A.description || "";
-  overrides = { ...(exp && exp.parameters || {}) };
+  overrides = { ...exp?.parameters };
   const w = exp && exp.world || { rows: 40, cols: 40, boundary: "toroidal" };
   const init = exp && exp.initial_state && exp.initial_state.cells;
   $("size").value = Math.max(w.rows, w.cols);
@@ -233,13 +235,14 @@ function renderInit(init, w) {
 
 function renderParams() {
   const box = $("params"); box.innerHTML = "";
-  const params = { ...(A.parameters || {}), ...overrides };
+  const params = { ...A.parameters, ...overrides };
   const keys = Object.keys(params);
   if (!keys.length) { box.innerHTML = '<p class="hint">Automatul acesta nu are parametri. Regulile lui sunt fixe.</p>'; return; }
   keys.forEach(k => {
     const v = params[k], isProb = v > 0 && v < 1;
     const max = isProb ? Math.min(1, Math.max(.05, v * 5)) : Math.max(8, v * 2);
-    const step = isProb ? (max <= .01 ? .0001 : .001) : 1;
+    let step = 1;
+    if (isProb) step = max <= .01 ? .0001 : .001;
     const f = document.createElement("div"); f.className = "field";
     f.innerHTML = `<label for="p_${k}">${CL.esc(k)}: <b id="o_${k}">${v}</b></label><input type="range" id="p_${k}" min="0" max="${max}" step="${step}" value="${v}">`;
     f.querySelector("input").oninput = e => { overrides[k] = +e.target.value; $("o_" + k).textContent = e.target.value; comp = CL.compile(A, overrides); };
@@ -257,14 +260,22 @@ function reset() {
 function tick() {
   CL.step(world, comp); gen++;
   history.push(CL.counts(world, comp.k));
-  if (gen % 10 === 0) { frames.push({ gen, grid: world.grid.slice() }); if (frames.length > 40) frames.shift(); renderStrip(); }
+  if (gen % 10 === 0) {
+    frames.push({ gen, grid: world.grid.slice() });
+    if (frames.length > 40) frames.shift();
+    renderStrip();
+  }
   draw(); drawChart(); updateLabel(); renderCounts();
 }
 function cellSize() { return Math.max(2, Math.floor(600 / Math.max(world.rows, world.cols))); }
 function draw() { CL.drawGrid($("world"), world, colors || A.states.map(s => s.color), cellSize()); }
 function play() { running = true; $("play").setAttribute("aria-label", "Pune pauză"); $("playIcon").innerHTML = '<path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/>'; loop(); }
 function stop() { running = false; clearTimeout(timer); $("play").setAttribute("aria-label", "Pornește"); $("playIcon").innerHTML = '<path d="M4 2.5l10 5.5-10 5.5z"/>'; }
-function loop() { if (!running) return; tick(); timer = setTimeout(loop, 1000 / +$("speed").value); }
+function loop() {
+  if (!running) return;
+  tick();
+  timer = setTimeout(loop, 1000 / +$("speed").value);
+}
 
 function renderStrip() {
   const strip = $("strip");
@@ -316,7 +327,10 @@ function renderSource() {
   if (!file) { $("srcImg").src = p.image; $("srcImg").alt = `${p.painting}, ${p.artist}`; }
   $("srcTitle").textContent = file ? "Culorile din fișier" : p.painting;
   $("srcArtist").textContent = file ? entry.path : `${p.artist}, ${p.year}`;
-  $("srcHow").textContent = choice.saved ? "Păstrată pentru acest automat" : choice.auto ? "Aleasă automat pentru acest automat" : "Aleasă de tine, încă nepăstrată";
+  let how = "Aleasă de tine, încă nepăstrată";
+  if (choice.saved) how = "Păstrată pentru acest automat";
+  else if (choice.auto) how = "Aleasă automat pentru acest automat";
+  $("srcHow").textContent = how;
   $("chips").innerHTML = CL.sourceColors(A, choice).map(c => `<span style="background:${c}"></span>`).join("");
 }
 function renderStates() {
@@ -335,7 +349,7 @@ function renderStates() {
         <div class="nm">${CL.esc(state.name)}</div>
         <div class="ct" data-i="${i}"></div>
         <button class="lock" aria-pressed="${locked}" aria-label="${locked ? "Deblochează" : "Blochează"} culoarea pentru ${state.name}">
-          <svg viewBox="0 0 16 16"><rect x="3.5" y="7.5" width="9" height="6" rx="1.2"/><path d="${locked ? "M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2" : "M5.5 7.5V5.3a2.5 2.5 0 0 1 4.8-1"}"/></svg></button>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.5" width="9" height="6" rx="1.2"/><path d="${locked ? "M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2" : "M5.5 7.5V5.3a2.5 2.5 0 0 1 4.8-1"}"/></svg></button>
       </div>
       <div class="choose">
         <div class="lbl">${choice.palette === "file" ? "Culorile din fișier" : "Toate culorile din " + CL.esc(CL.painting(choice.palette).painting)}</div>
@@ -344,11 +358,11 @@ function renderStates() {
       </div>`;
     row.querySelector(".sw").onclick = () => { openState = openState === state.name ? null : state.name; renderStates(); };
     row.querySelectorAll(".swatches button").forEach(b => b.onclick = () => {
-      choice = { ...choice, locked: { ...(choice.locked || {}), [state.name]: b.dataset.c }, saved: false, auto: false };
+      choice = { ...choice, locked: { ...choice.locked, [state.name]: b.dataset.c }, saved: false, auto: false };
       applyColors(); CL.say(`${state.name} are acum culoarea ${b.dataset.c}`);
     });
     row.querySelector(".lock").onclick = () => {
-      const l = { ...(choice.locked || {}) };
+      const l = { ...choice.locked };
       if (l[state.name]) delete l[state.name]; else l[state.name] = colors[i];
       choice = { ...choice, locked: l, saved: false, auto: false }; applyColors();
     };
@@ -370,13 +384,18 @@ function checkContrast() {
   if (worst && worst.d < 55) { w.textContent = `${worst.a} și ${worst.b} ${worst.d < 1 ? "au aceeași culoare" : "se deosebesc greu pe grilă"}. Alege altă culoare pentru una dintre ele.`; w.classList.add("show"); }
   else w.classList.remove("show");
 }
-const choiceJson = () => { const o = { palette: choice.palette }; if (Object.keys(choice.locked || {}).length) o.locked = choice.locked; return o; };
+function choiceJson() {
+  const o = { palette: choice.palette };
+  if (Object.keys(choice.locked || {}).length) o.locked = choice.locked;
+  return o;
+}
 function showJson() {
   const saved = CL.savedChoices();
   $("json").textContent = JSON.stringify({ ...saved, [A.name]: choiceJson() }, null, 2);
-  $("savedNote").textContent = choice.saved ? "Culorile sunt păstrate. Dacă le schimbi, apasă din nou ca să păstrezi noua variantă."
-    : saved[A.name] ? "Ai schimbat culorile păstrate. Apasă ca să păstrezi noua variantă."
-    : "Nimic păstrat încă. Data viitoare automatul primește din nou o pictură aleasă automat.";
+  let note = "Nimic păstrat încă. Data viitoare automatul primește din nou o pictură aleasă automat.";
+  if (choice.saved) note = "Culorile sunt păstrate. Dacă le schimbi, apasă din nou ca să păstrezi noua variantă.";
+  else if (saved[A.name]) note = "Ai schimbat culorile păstrate. Apasă ca să păstrezi noua variantă.";
+  $("savedNote").textContent = note;
   $("forget").hidden = !saved[A.name];
 }
 function setPalette(id) { choice = { palette: id, locked: choice.locked || {}, saved: false, auto: false }; openState = null; applyColors(); }
@@ -385,7 +404,8 @@ function openGallery() {
   const g = $("galleryGrid"); g.innerHTML = "";
   CL.PALETTES.forEach(p => {
     const b = document.createElement("button"); b.className = "work"; b.setAttribute("aria-current", p.id === choice.palette);
-    b.innerHTML = `<img loading="lazy" src="${p.image}" alt=""><div class="c">${p.colors.map(c => `<span style="background:${c}"></span>`).join("")}</div><div class="t">${p.painting}</div><div class="a">${p.artist}, ${p.year}</div>`;
+    const chips = p.colors.map(c => `<span style="background:${c}"></span>`).join("");
+    b.innerHTML = `<img loading="lazy" src="${p.image}" alt=""><div class="c">${chips}</div><div class="t">${p.painting}</div><div class="a">${p.artist}, ${p.year}</div>`;
     b.onclick = () => { setPalette(p.id); $("gallery").close(); CL.say(`Culori după ${p.painting}`); };
     g.append(b);
   });

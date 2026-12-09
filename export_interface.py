@@ -10,7 +10,8 @@ The pages are opened straight from disk (double click on interface/index.html), 
 they cannot read the project folder themselves. This script copies what they need
 into small JavaScript files:
 
-    interface/data/files.js     automata/*.json and experiments/*.json, as text
+    interface/data/files.js     automata/*.json and experiments/*.json, as text, and the
+                                generation 0 of every experiment with a random start
     interface/data/palettes.js  interface/painting_palettes.json
     interface/data/runs.js      the saved runs of demo.py (runs/<folder>/), generation by generation
 
@@ -31,13 +32,15 @@ from typing import Any
 import numpy as np
 
 from cellab.conventions import PROJECT_ROOT
-from cellab.loader import safe_path
+from cellab.initial_state import create_initial_state
+from cellab.loader import load_files, safe_path
 from cellab.storage import load_run
 
 INTERFACE = PROJECT_ROOT / "interface"
 DATA = INTERFACE / "data"
 PALETTES = INTERFACE / "painting_palettes.json"
 RUNS = PROJECT_ROOT / "runs"
+META = "meta.json"        # every saved run folder has it (cellab/storage.py)
 
 # A run with more cells than this (all stored generations together) is skipped:
 # the page would load too slowly. Use storage "every" in the experiment for long runs.
@@ -63,6 +66,28 @@ def project_files(root: Path = PROJECT_ROOT) -> dict[str, dict[str, str]]:
 def _bytes_text(array: np.ndarray) -> str:
     """A grid of small integers (0..255) as base64, one byte per cell, row by row."""
     return base64.b64encode(np.ascontiguousarray(array, dtype=np.uint8).tobytes()).decode("ascii")
+
+
+def random_starts(experiments: dict[str, str], root: Path = PROJECT_ROOT) -> dict[str, dict[str, Any]]:
+    """Generation 0 of every experiment with a random start, built by cellab.initial_state.
+
+    The page engine has its own random generator, so without these grids a random start
+    in the browser would not be the one of the Python run with the same seed.
+    Experiments that do not load (errors in the files) are left out.
+    """
+    starts = {}
+    for path, text in experiments.items():
+        cells = json.loads(text).get("initial_state", {}).get("cells", {})
+        if cells.get("mode") != "random":
+            continue
+        loaded = load_files(path, root)
+        if loaded["automaton"] is None:
+            continue
+        experiment = loaded["experiment"]
+        seed = 0 if experiment["seed"] is None else int(experiment["seed"])
+        grid = create_initial_state(loaded["automaton"], experiment, np.random.default_rng(seed))["cells"]
+        starts[path] = {"rows": int(grid.shape[0]), "cols": int(grid.shape[1]), "cells": _bytes_text(grid)}
+    return starts
 
 
 def _scaled(matrices: list[np.ndarray]) -> tuple[list[str], float, float]:
@@ -110,12 +135,12 @@ def newest_runs(count: int, runs: Path | None = None) -> list[Path]:
     runs = RUNS if runs is None else runs
     if not runs.is_dir():
         return []
-    found = [path for path in runs.iterdir() if (path / "meta.json").is_file()]
-    return sorted(found, key=lambda path: (path / "meta.json").stat().st_mtime, reverse=True)[:count]
+    found = [path for path in runs.iterdir() if (path / META).is_file()]
+    return sorted(found, key=lambda path: (path / META).stat().st_mtime, reverse=True)[:count]
 
 
 def _run_size(run_dir: Path) -> int:
-    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    meta = json.loads((run_dir / META).read_text(encoding="utf-8"))
     experiment = json.loads((run_dir / "experiment.json").read_text(encoding="utf-8"))
     world = experiment.get("world", {})
     return len(meta.get("stored_generations", [])) * int(world.get("rows", 1)) * int(world.get("cols", 1))
@@ -130,7 +155,7 @@ def _chosen_runs(args: argparse.Namespace) -> list[Path] | None:
     chosen = []
     for name in args.runs:
         path = safe_path(name, PROJECT_ROOT)
-        if path is None or not (path / "meta.json").is_file():
+        if path is None or not (path / META).is_file():
             print(f"Not a saved run inside the project folder: {name}")
             return None
         chosen.append(path)
@@ -151,8 +176,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     files = project_files()
+    files["random_starts"] = random_starts(files["experiments"])
     _write_js(DATA / "files.js", "CELLAB_FILES", files, "automata/ and experiments/")
-    print(f"✓ {len(files['automata'])} automata, {len(files['experiments'])} experiments -> interface/data/files.js")
+    print(f"✓ {len(files['automata'])} automata, {len(files['experiments'])} experiments "
+          f"({len(files['random_starts'])} random starts) -> interface/data/files.js")
 
     palettes = json.loads(PALETTES.read_text(encoding="utf-8"))
     _write_js(DATA / "palettes.js", "PALETTES", palettes["palettes"], "interface/painting_palettes.json")
