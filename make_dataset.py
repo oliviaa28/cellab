@@ -7,7 +7,8 @@ Usage (from the project folder):
     python make_dataset.py datasets/configs/small.json --fake --overwrite
 
 The configuration is checked first; every problem is printed and nothing is
-written if there is an error. The data goes to datasets/generated/<name>/.
+written if there is an error. The data goes to datasets/generated/<name>/,
+where <name> is the name written in the configuration.
 
 --fake   uses fake_encode_rule and fake_label_behaviour (random labels, rule
          vectors of zeros), to have data with the right form before the real
@@ -52,8 +53,6 @@ def _pieces(fake: bool):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate a dataset of generations from a configuration file.")
     parser.add_argument("config", help="configuration file, e.g. datasets/configs/small.json")
-    parser.add_argument("--output", default=str(DEFAULT_OUTPUT),
-                        help="folder that receives the dataset (default: datasets/generated)")
     parser.add_argument("--overwrite", action="store_true",
                         help="replace a dataset with the same name if it already exists")
     parser.add_argument("--fake", action="store_true",
@@ -86,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.perf_counter()
     try:
-        target = build_dataset(config, *pieces, output=args.output, overwrite=args.overwrite, report=_report)
+        target = build_dataset(config, *pieces, output=DEFAULT_OUTPUT, overwrite=args.overwrite, report=_report)
     except FileExistsError as error:
         print(f"  {error}")
         print("  Run again with --overwrite to replace it.")

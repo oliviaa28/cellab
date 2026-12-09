@@ -600,8 +600,8 @@ def make_example(rule: dict, config: dict, number: int, label_behaviour) -> dict
 # Fake pieces, until the real ones are ready
 # ---------------------------------------------------------------------------
 
-def fake_encode_rule(automaton: dict) -> np.ndarray:
-    """Stands in for encode_rule: a vector of zeros with the right length."""
+def fake_encode_rule(_automaton: dict) -> np.ndarray:
+    """Stands in for encode_rule: a vector of zeros with the right length (the automaton is not used)."""
     return np.zeros(RULE_DIM, dtype=np.float32)
 
 
@@ -728,7 +728,10 @@ def build_dataset(config: dict, encode_rule, label_behaviour, output=DEFAULT_OUT
     report(part, info_of_part), if given, is called after each part is written.
     Returns the folder of the dataset.
     """
-    target = Path(output) / config["name"]
+    # the name comes from the configuration file, so the folder is checked to stay inside output
+    target = safe_path(config["name"], output)
+    if target is None:
+        raise ValueError(f"the dataset name {config['name']!r} must give a folder inside {output}")
     if target.exists():
         if not overwrite:
             raise FileExistsError(f"{target} already exists.")
@@ -745,7 +748,7 @@ def build_dataset(config: dict, encode_rule, label_behaviour, output=DEFAULT_OUT
     rules_of_part["known"] = config["known"]
 
     parts = {}
-    random_counts = {name: 0 for name in BEHAVIOURS}
+    random_counts = dict.fromkeys(BEHAVIOURS, 0)
     for part in SPLITS:
         arrays = make_part(rules_of_part[part], config, rule_ids, encode_rule, label_behaviour)
         save_split(target, part, arrays["grids"], arrays["rules"], arrays["labels"],

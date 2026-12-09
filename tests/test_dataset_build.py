@@ -156,7 +156,8 @@ def test_fake_label_behaviour_has_the_right_form(small, number):
     assert set(label) == {"behaviour", "start", "length", "proportions", "final_state"}
     assert label["behaviour"] in BEHAVIOURS
     if label["behaviour"] == "no_repeat":
-        assert label["start"] is None and label["length"] is None
+        assert label["start"] is None
+        assert label["length"] is None
     else:
         assert 0 <= label["start"] < 300
         assert (label["length"] == 1) == (label["behaviour"] == "stable")
@@ -316,7 +317,8 @@ def test_a_rare_behaviour_gives_a_warning(tiny, tmp_path):
     target = build_dataset(tiny, fake_encode_rule, always_stable, tmp_path)
     warnings = load_info(target)["warnings"]
     assert len(warnings) == 2
-    assert "'cycle'" in warnings[0] and "'no_repeat'" in warnings[1]
+    assert "'cycle'" in warnings[0]
+    assert "'no_repeat'" in warnings[1]
 
 
 def test_behaviour_counts_and_warnings():
@@ -364,6 +366,12 @@ def test_overwrite_replaces_the_whole_dataset(tiny, tmp_path):
     assert (target / "train.npz").is_file()
 
 
+def test_a_name_cannot_leave_the_output_folder(tiny, tmp_path):
+    with pytest.raises(ValueError, match="inside"):
+        _build({**tiny, "name": "../elsewhere"}, tmp_path / "out")
+    assert not (tmp_path / "elsewhere").exists()
+
+
 def test_report_is_called_for_every_part(tiny, tmp_path):
     seen = []
     _build(tiny, tmp_path, report=lambda part, info: seen.append((part, info["examples"])))
@@ -377,42 +385,49 @@ def test_report_is_called_for_every_part(tiny, tmp_path):
 SMALL = "datasets/configs/small.json"
 
 
-def test_the_command_builds_the_small_dataset_with_fake_pieces(tmp_path, capsys):
-    assert make_dataset.main([SMALL, "--fake", "--output", str(tmp_path)]) == 0
+@pytest.fixture
+def output(tmp_path, monkeypatch):
+    """The command writes into a temporary folder instead of datasets/generated."""
+    monkeypatch.setattr(make_dataset, "DEFAULT_OUTPUT", tmp_path)
+    return tmp_path
+
+
+def test_the_command_builds_the_small_dataset_with_fake_pieces(output, capsys):
+    assert make_dataset.main([SMALL, "--fake"]) == 0
     printed = capsys.readouterr().out
     assert "fake pieces" in printed
     assert "train      70 examples" in printed
     assert "known      20 examples" in printed
-    assert (tmp_path / "small" / "known.npz").is_file()
+    assert (output / "small" / "known.npz").is_file()
 
 
-def test_check_writes_nothing(tmp_path, capsys):
-    assert make_dataset.main([SMALL, "--check", "--output", str(tmp_path)]) == 0
+def test_check_writes_nothing(output, capsys):
+    assert make_dataset.main([SMALL, "--check"]) == 0
     assert "random rules: 20" in capsys.readouterr().out
-    assert not any(tmp_path.iterdir())
+    assert not any(output.iterdir())
 
 
-def test_the_command_asks_before_replacing(tmp_path, capsys):
-    arguments = [SMALL, "--fake", "--output", str(tmp_path)]
+def test_the_command_asks_before_replacing(output, capsys):
+    arguments = [SMALL, "--fake"]
     assert make_dataset.main(arguments) == 0
     assert make_dataset.main(arguments) == 1
     assert "--overwrite" in capsys.readouterr().out
     assert make_dataset.main(arguments + ["--overwrite"]) == 0
 
 
-def test_without_fake_the_real_pieces_are_needed(tmp_path, capsys, monkeypatch):
+def test_without_fake_the_real_pieces_are_needed(output, capsys, monkeypatch):
     # as if cellab/rule_encoding.py were not in the project
     monkeypatch.setitem(sys.modules, "cellab.rule_encoding", None)
-    assert make_dataset.main([SMALL, "--output", str(tmp_path)]) == 1
+    assert make_dataset.main([SMALL]) == 1
     assert "--fake" in capsys.readouterr().out
-    assert not any(tmp_path.iterdir())
+    assert not any(output.iterdir())
 
 
-def test_the_command_prints_the_warnings(tmp_path, capsys, monkeypatch):
+def test_the_command_prints_the_warnings(output, capsys, monkeypatch):
     def always_stable(automaton, state, rng, limit):
         label = fake_label_behaviour(automaton, state, rng, limit)
         return {**label, "behaviour": "stable", "start": 0, "length": 1}
 
     monkeypatch.setattr(make_dataset, "fake_label_behaviour", always_stable)
-    assert make_dataset.main([SMALL, "--fake", "--output", str(tmp_path)]) == 0
+    assert make_dataset.main([SMALL, "--fake"]) == 0
     assert "Warning: only 0% of the examples are 'cycle'" in capsys.readouterr().out
