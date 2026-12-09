@@ -139,13 +139,17 @@ def test_answer_has_the_interface_of_predict():
 
 def test_rejects_non_deterministic_automaton():
     automaton = load_raw_2d([{"from": "DARK", "to": "LIT", "probability": 0.5}])
+    engine = BudgetEngine(k=5, fallback="stable")
+    cells = checkerboard()
     with pytest.raises(ValueError, match="deterministic"):
-        BudgetEngine(k=5, fallback="stable").predict(automaton, checkerboard())
-
+        engine.predict(automaton, cells)
 
 def test_rejects_non_integer_grid():
+    engine = BudgetEngine(k=5, fallback="stable")
+    automaton = static()
+    cells = np.zeros((4, 4), dtype=float)
     with pytest.raises(TypeError):
-        BudgetEngine(k=5, fallback="stable").predict(static(), np.zeros((4, 4), dtype=float))
+        engine.predict(automaton, cells)
 
 
 @pytest.mark.parametrize(
