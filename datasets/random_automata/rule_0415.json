@@ -1,0 +1,74 @@
+{
+  "format_version": "2.0",
+  "kind": "cells",
+  "name": "Random rule 0415",
+  "states": [
+    {
+      "name": "S0",
+      "symbol": "0",
+      "color": "#1E1E1E"
+    },
+    {
+      "name": "S1",
+      "symbol": "1",
+      "color": "#F2C14E"
+    },
+    {
+      "name": "S2",
+      "symbol": "2",
+      "color": "#3A7BD5"
+    },
+    {
+      "name": "S3",
+      "symbol": "3",
+      "color": "#D1495B"
+    }
+  ],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "rules": [
+    {
+      "from": [
+        "S3",
+        "S2",
+        "S0",
+        "S1"
+      ],
+      "to": "S3",
+      "when": {
+        "count": "S0",
+        "in": [
+          3,
+          5
+        ]
+      }
+    },
+    {
+      "from": [
+        "S2",
+        "S3"
+      ],
+      "to": "S1"
+    },
+    {
+      "from": [
+        "S0",
+        "S3",
+        "S2",
+        "S1"
+      ],
+      "to": "S3"
+    },
+    {
+      "from": [
+        "S1",
+        "S3",
+        "S2"
+      ],
+      "to": "S3"
+    }
+  ],
+  "description": "Random rule of the D3 dataset (make_random_rules.py, seed 2026, number 415)."
+}
