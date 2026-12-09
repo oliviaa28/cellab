@@ -109,33 +109,43 @@ def _write_csv(path: Path, header: list[str], rows: list[list[Any]]) -> None:
         writer.writerows(rows)
 
 
+def _comparison_row(part: str, model: str, result: dict[str, Any]) -> list[Any]:
+    return ([part, model, result["examples"], _number(result["accuracy"])]
+            + [_number(result["per_class"][name]) for name in BEHAVIOURS]
+            + [_number(result["mean_abs_error"]), _number(result["cells_error"])])
+
+
+def _confusion_rows(part: str, model: str, matrix: np.ndarray) -> list[list[Any]]:
+    return [[part, model, BEHAVIOURS[true_code], BEHAVIOURS[guess_code], int(count)]
+            for (true_code, guess_code), count in np.ndenumerate(matrix)]
+
+
+def _timing_row(part: str, model: str, result: dict[str, Any]) -> list[Any]:
+    seconds = result["seconds_per_example"]
+    return [part, model, _number(None if seconds is None else 1000 * seconds)]
+
+
+def _known_row(model: str, row: dict[str, Any]) -> list[Any]:
+    return ([row["automaton"], model, row["examples"], _number(row["accuracy"])]
+            + [row["true"][name] for name in BEHAVIOURS]
+            + [row["predicted"][name] for name in BEHAVIOURS]
+            + [_number(row["mean_abs_error"])])
+
+
 def write_tables(out: Path, results: dict[str, dict[str, dict]], known_rows: dict[str, list]) -> None:
     comparison, confusion, timing = [], [], []
     for part, by_model in results.items():
         for model, result in by_model.items():
-            comparison.append([part, model, result["examples"], _number(result["accuracy"])]
-                              + [_number(result["per_class"][name]) for name in BEHAVIOURS]
-                              + [_number(result["mean_abs_error"]), _number(result["cells_error"])])
-            for true_code, true_name in enumerate(BEHAVIOURS):
-                for guess_code, guess_name in enumerate(BEHAVIOURS):
-                    confusion.append([part, model, true_name, guess_name,
-                                      int(result["confusion"][true_code, guess_code])])
-            timing.append([part, model, _number(1000 * result["seconds_per_example"])
-                           if result["seconds_per_example"] is not None else ""])
+            comparison.append(_comparison_row(part, model, result))
+            confusion.extend(_confusion_rows(part, model, result["confusion"]))
+            timing.append(_timing_row(part, model, result))
+    known = [_known_row(model, row) for model, rows in known_rows.items() for row in rows]
 
     _write_csv(out / "comparison.csv",
                ["part", "model", "examples", "accuracy"] + [f"accuracy_{name}" for name in BEHAVIOURS]
                + ["proportion_error", "cells_error"], comparison)
     _write_csv(out / "confusion.csv", ["part", "model", "true", "predicted", "count"], confusion)
     _write_csv(out / "timing.csv", ["part", "model", "ms_per_example"], timing)
-
-    known = []
-    for model, rows in known_rows.items():
-        for row in rows:
-            known.append([row["automaton"], model, row["examples"], _number(row["accuracy"])]
-                         + [row["true"][name] for name in BEHAVIOURS]
-                         + [row["predicted"][name] for name in BEHAVIOURS]
-                         + [_number(row["mean_abs_error"])])
     _write_csv(out / "known_automata.csv",
                ["automaton", "model", "examples", "accuracy"] + [f"true_{name}" for name in BEHAVIOURS]
                + [f"predicted_{name}" for name in BEHAVIOURS] + ["proportion_error"], known)

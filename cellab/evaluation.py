@@ -218,7 +218,7 @@ def per_automaton(data: dict[str, Any], predictions: dict[str, np.ndarray],
     """The results of one model for each automaton of a part (the table of the known automata)."""
     labels = data["labels"]
     rows = []
-    for rule_id in sorted(set(int(value) for value in labels["rule_id"])):
+    for rule_id in sorted({int(value) for value in labels["rule_id"]}):
         chosen = labels["rule_id"] == rule_id
         true = labels["behaviour"][chosen]
         guessed = predictions["behaviour"][chosen]
