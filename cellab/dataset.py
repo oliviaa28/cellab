@@ -57,8 +57,10 @@ from typing import Any
 import numpy as np
 
 from cellab.conventions import PROJECT_ROOT
+from cellab.initial_state import create_initial_state
 from cellab.loader import load_automaton, load_experiment, read_json, safe_path
 from cellab.questions import is_deterministic
+from cellab.simulation import run
 from cellab.validator import check_form, has_errors, make_issue, validate_automaton, validate_experiment
 
 
@@ -534,18 +536,94 @@ def describe(config: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Random numbers
+# One example
 # ---------------------------------------------------------------------------
 
-def simulation_rng(seed: int, folder: str, number: int) -> np.random.Generator:
-    """The random generator of one simulation.
+RULE_DIM = 2640         # length of the rule vector given by encode_rule (cellab/rule_encoding.py)
 
-    It depends on the seed of the configuration, on the automaton (by its folder
-    name, not by its place in the list, so adding an automaton changes nothing
-    for the others) and on the number of the simulation.
+
+def example_rng(seed: int, name: str, number: int) -> np.random.Generator:
+    """The random generator of one example.
+
+    It depends on the seed of the configuration, on the automaton (by its name,
+    not by its place in the list, so adding an automaton changes nothing for the
+    others) and on the number of the example.
     """
-    automaton_key = zlib.crc32(folder.encode("utf-8"))
-    return np.random.default_rng([seed, automaton_key, number])
+    name_key = zlib.crc32(name.encode("utf-8"))
+    return np.random.default_rng([seed, name_key, number])
+
+
+def random_proportions(names: list[str], rng: np.random.Generator) -> dict[str, float]:
+    """A random share for every state, adding up to 1 (every mix is equally likely)."""
+    shares = rng.dirichlet(np.ones(len(names)))
+    return {name: float(share) for name, share in zip(names, shares)}
+
+
+def make_example(rule: dict, config: dict, number: int, label_behaviour) -> dict:
+    """Example number `number` of one rule: a random initial state, its first generations and its label.
+
+    label_behaviour(automaton, state, rng, limit) is the function that gives the label
+    (the real one, or fake_label_behaviour while the real one is not ready).
+    """
+    rng = example_rng(config["seed"], rule["name"], number)
+    automaton = rule["automaton"]
+
+    # 1. the initial state, with random proportions of the states
+    proportions = random_proportions(rule["states"], rng)
+    experiment = {**rule["experiment"], "initial_state": {"cells": {"mode": "random", "proportions": proportions}}}
+    state = create_initial_state(automaton, experiment, rng)
+
+    # 2. the first generations
+    result = run(automaton, state, config["generations"], {"mode": "all"}, rng=rng)
+    generations = np.stack([step_state["cells"] for step_state in result["states"]])
+
+    # 3. the label
+    label = label_behaviour(automaton, state, rng, config["limit"])
+
+    return {
+        "number": number,
+        "start_proportions": proportions,
+        "grid": state["cells"],
+        "generations": generations,
+        "final_state": np.asarray(label["final_state"]),
+        "behaviour": BEHAVIOURS.index(label["behaviour"]),
+        "start": -1 if label["start"] is None else label["start"],
+        "length": -1 if label["length"] is None else label["length"],
+        "proportions": proportions_vector(label["proportions"], automaton["state_codes"]),
+        "num_states": len(rule["states"]),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Fake pieces, until the real ones are ready
+# ---------------------------------------------------------------------------
+
+def fake_encode_rule(automaton: dict) -> np.ndarray:
+    """Stands in for encode_rule: a vector of zeros with the right length."""
+    return np.zeros(RULE_DIM, dtype=np.float32)
+
+
+def fake_label_behaviour(automaton: dict, state: dict, rng: np.random.Generator, limit: int) -> dict:
+    """Stands in for label_behaviour: a random label with the right form.
+
+    The final state is a random grid and the proportions are counted on it.
+    """
+    behaviour = BEHAVIOURS[int(rng.integers(len(BEHAVIOURS)))]
+    if behaviour == "stable":
+        start, length = int(rng.integers(limit)), 1
+    elif behaviour == "cycle":
+        start, length = int(rng.integers(limit)), int(rng.integers(2, 10))
+    else:
+        start, length = None, None
+
+    names = list(automaton["state_codes"])
+    final_state = rng.integers(len(names), size=state["cells"].shape)
+    proportions = {}
+    for code, name in enumerate(names):
+        proportions[name] = float(np.mean(final_state == code))
+
+    return {"behaviour": behaviour, "start": start, "length": length,
+            "proportions": proportions, "final_state": final_state}
 
 
 # ---------------------------------------------------------------------------
