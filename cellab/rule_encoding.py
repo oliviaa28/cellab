@@ -37,7 +37,7 @@ def _all_neighbor_counts(num_states: int = MAX_STATES, total: int = _NUM_NEIGHBO
 
 
 NEIGHBOR_COUNT_COMBINATIONS: tuple[tuple[int, ...], ...] = tuple(_all_neighbor_counts())
-NUM_SITUATIONS: int = MAX_STATES * len(NEIGHBOR_COUNT_COMBINATIONS)  # 4 * 165 = 660
+NUM_SITUATIONS: int = MAX_STATES * len(NEIGHBOR_COUNT_COMBINATIONS)  # one per (center state, neighbor counts): 660 for 4 states
 assert NUM_SITUATIONS * MAX_STATES == RULE_DIM
 
 
@@ -86,6 +86,50 @@ def _query_center(probe_automaton: Mapping[str, Any], grid: np.ndarray, rng: np.
     return int(next_state["cells"][1, 1])
 
 
+def _make_probe_automaton(automaton: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy of the automaton that runs on a toroidal world, whatever the experiment's boundary."""
+    return {
+        **automaton,
+        "world": {"boundary": "toroidal", "outside_code": None, "outside_values": {}},
+    }
+
+
+def _is_unused_situation(center_code: int, counts: tuple[int, ...], num_states: int) -> bool:
+    """True if the situation involves a state that this automaton does not have."""
+    return center_code >= num_states or any(c > 0 for c in counts[num_states:])
+
+
+def _expand_neighbors(counts: tuple[int, ...], num_states: int) -> list[int]:
+    """Turn neighbor counts into the list of the 8 neighbor state codes."""
+    neighbors: list[int] = []
+    for state_code, count in enumerate(counts[:num_states]):
+        neighbors.extend([state_code] * count)
+    return neighbors
+
+
+def _next_state(
+    probe_automaton: Mapping[str, Any],
+    center_code: int,
+    neighbors: list[int],
+    rng: np.random.Generator,
+    perm_rng: np.random.Generator,
+) -> int:
+    """Next state of the center cell; raises if it depends on neighbor positions."""
+    expected = _query_center(probe_automaton, _build_probe_grid(center_code, neighbors), rng)
+
+    # Isotropy check: the reversed order plus one random order must give the same result
+    arrangements = [neighbors[::-1], [int(x) for x in perm_rng.permutation(neighbors)]]
+    for other in arrangements:
+        if other == neighbors:
+            continue
+        if _query_center(probe_automaton, _build_probe_grid(center_code, other), rng) != expected:
+            raise ValueError(
+                "Automaton is not in the D3 family: transition depends on "
+                "neighbor positions, not just neighbor counts."
+            )
+    return expected
+
+
 def transition_table(automaton: Mapping[str, Any]) -> np.ndarray:
     """Compute the full transition table of shape (660, 4) as float32 one-hot rows.
 
@@ -94,16 +138,7 @@ def transition_table(automaton: Mapping[str, Any]) -> np.ndarray:
     the spatial arrangement/order of neighbors.
     """
     num_states = _validate_d3_family(automaton)
-
-    # Ensure the probe runs on a toroidal 3x3 world regardless of the experiment's boundary
-    probe_automaton = {
-        **automaton,
-        "world": {
-            "boundary": "toroidal",
-            "outside_code": None,      # era 0
-            "outside_values": {},
-        },
-    }
+    probe_automaton = _make_probe_automaton(automaton)
     rng = np.random.default_rng(0)
     perm_rng = np.random.default_rng(1)
     table = np.zeros((NUM_SITUATIONS, MAX_STATES), dtype=np.float32)
@@ -111,33 +146,9 @@ def transition_table(automaton: Mapping[str, Any]) -> np.ndarray:
     situation_idx = 0
     for center_code in range(MAX_STATES):
         for counts in NEIGHBOR_COUNT_COMBINATIONS:
-            # Skip situations involving states this automaton does not have
-            if center_code >= num_states or any(c > 0 for c in counts[num_states:]):
-                situation_idx += 1
-                continue
-
-            # Expand counts into the 8 neighbor state codes
-            neighbors: list[int] = []
-            for state_code, count in enumerate(counts[:num_states]):
-                neighbors.extend([state_code] * count)
-
-            grid_a = _build_probe_grid(center_code, neighbors)
-            next_a = _query_center(probe_automaton, grid_a, rng)
-
-            # Check isotropy / permutation invariance: reversed + one random arrangement
-            arrangements = [neighbors[::-1]]
-            arrangements.append([int(x) for x in perm_rng.permutation(neighbors)])
-            for alt in arrangements:
-                if alt == neighbors:
-                    continue
-                next_b = _query_center(probe_automaton, _build_probe_grid(center_code, alt), rng)
-                if next_a != next_b:
-                    raise ValueError(
-                        "Automaton is not in the D3 family: transition depends on "
-                        "neighbor positions, not just neighbor counts."
-                    )
-
-            table[situation_idx, next_a] = 1.0
+            if not _is_unused_situation(center_code, counts, num_states):
+                neighbors = _expand_neighbors(counts, num_states)
+                table[situation_idx, _next_state(probe_automaton, center_code, neighbors, rng, perm_rng)] = 1.0
             situation_idx += 1
 
     return table
