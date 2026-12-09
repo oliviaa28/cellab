@@ -1,38 +1,55 @@
-"""dataset.py – The generation datasets used by the neural network experiments (Deliverable 3).
+"""dataset.py – The dataset of the neural network experiment (Deliverable 3).
 
-A dataset holds pairs (generation t, generation t+1) of one automaton. Every part
-of the experiment reads and writes it only through the functions below, so the
-model, the evaluation and the classification all see the data in the same form.
+One example is a rule and an initial state, with what the engine says happens
+after them: the behaviour (stable, cycle or no repetition within L generations),
+the proportion of every state at generation L, and some of the generations.
+Every part of the experiment reads and writes the data only through the functions
+below, so the model, the evaluation and the baselines all see it in the same form.
 
-Layout of one dataset folder (one automaton):
+Layout of one dataset folder:
 
     <folder>/
-        info.json   – what the data is: "automaton" (name), "states" (state names,
-                      in code order), "boundary"; any other keys are kept as they are
-        train.npz   – arrays "before" and "after", shape (N, H, W), state codes
-        val.npz     – the same, for validation
-        test.npz    – the same, for the final test
+        info.json   – what the data is (written by the generator: the world, the
+                      limit L, the automata of every part, how many examples of
+                      each class); any keys are kept as they are
+        train.npz   – the examples of the rules used for training
+        val.npz     – the examples of other rules, for validation
+        test.npz    – the examples of rules never seen in training
+        known.npz   – the examples of known automata of the project, only for testing
 
-"before"[i] is a generation and "after"[i] is the generation that follows it.
-1D automata are stored like 2D ones, with H = 1.
+Arrays of every <part>.npz (N examples, grids of H x W cells):
+
+    grids         (N, H, W)        initial states, state codes
+    rules         (N, RULE_DIM)    the rule of every example, as a vector
+    behaviour     (N,)             0 = stable, 1 = cycle, 2 = no repetition (see BEHAVIOURS)
+    proportions   (N, MAX_STATES)  share of every state at generation L; column = state code,
+                                   0 for the states the automaton does not have
+    num_states    (N,)             how many states the automaton has
+    start         (N,)             generation where the repetition starts, -1 if none
+    length        (N,)             length of the cycle (1 = stable), -1 if none
+    rule_id       (N,)             which rule of the dataset (examples of one rule share it)
+    generations   (N, G + 1, H, W) the initial state and the first G generations
+    final_state   (N, H, W)        generation L
+
+Everywhere, the index of a state is its code in automaton["state_codes"]
+(the order of the states in the automaton file).
 
 For the network, a grid of codes becomes one channel per state (one-hot):
 encode() does this, decode() turns the network output back into codes.
+load_split() gives the grids already encoded, with MAX_STATES channels.
 
 What goes into a dataset is written in a configuration file (datasets/configs/*.json,
-checked against schema/dataset.schema.json). Each entry points to an existing
-experiment: its automaton, world and initial state are used, run many times with
-different seeds. read_config() reads and checks such a file.
-
-build_dataset() runs the simulations and writes one folder per automaton;
-make_dataset.py is the command that does it from a configuration file.
+checked against schema/dataset.schema.json): a folder of random rules, split
+between train, val and test by rule, and a few known automata of the project,
+kept apart for the final test. Every automaton runs in the same toroidal world,
+from random initial states. read_config() reads and checks such a file;
+make_dataset.py shows what it holds.
 """
 
-import copy
+from __future__ import annotations
+
 import hashlib
 import json
-import shutil
-import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -40,15 +57,18 @@ from typing import Any
 import numpy as np
 
 from cellab.conventions import PROJECT_ROOT
-from cellab.initial_state import create_initial_state
-from cellab.loader import load_automaton, load_experiment, read_json
+from cellab.loader import load_automaton, load_experiment, read_json, safe_path
 from cellab.questions import is_deterministic
-from cellab.simulation import run
 from cellab.validator import check_form, has_errors, make_issue, validate_automaton, validate_experiment
 
-SPLITS = ("train", "val", "test")
 
-REQUIRED_INFO_KEYS = ("automaton", "states", "boundary")
+SPLITS = ("train", "val", "test", "known")
+
+MAX_STATES = 4          # the network has one channel per state, for at most this many states
+
+BEHAVIOURS = ("stable", "cycle", "no_repeat")       # the code of a behaviour is its index
+
+LABEL_KEYS = ("behaviour", "proportions", "num_states", "start", "length", "rule_id")
 
 INFO_FILE = "info.json"
 
@@ -91,6 +111,18 @@ def decode(channels: np.ndarray) -> np.ndarray:
     return channels.argmax(axis=-3).astype(np.int64)
 
 
+def proportions_vector(proportions: dict[str, float], state_codes: dict[str, int]) -> np.ndarray:
+    """{state name: share} -> a vector of MAX_STATES shares, at the index of each state code."""
+    vector = np.zeros(MAX_STATES, dtype=np.float32)
+    for name, share in proportions.items():
+        if name not in state_codes:
+            raise ValueError(f"unknown state {name!r}, the automaton has {', '.join(state_codes)}")
+        if state_codes[name] >= MAX_STATES:
+            raise ValueError(f"state {name!r} has code {state_codes[name]}, at most {MAX_STATES} states are used")
+        vector[state_codes[name]] = share
+    return vector
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
@@ -101,12 +133,9 @@ def _check_split(split: str) -> None:
 
 
 def save_info(folder: str | Path, info: dict[str, Any]) -> Path:
-    """Write info.json. It must have at least "automaton", "states" and "boundary"."""
-    missing = [key for key in REQUIRED_INFO_KEYS if key not in info]
-    if missing:
-        raise ValueError(f"info is missing: {', '.join(missing)}")
-    if not info["states"]:
-        raise ValueError("info['states'] must list at least one state")
+    """Write info.json."""
+    if not isinstance(info, dict):
+        raise ValueError(f"info must be a dictionary, got {type(info).__name__}")
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / INFO_FILE
@@ -114,22 +143,94 @@ def save_info(folder: str | Path, info: dict[str, Any]) -> Path:
     return path
 
 
-def save_split(folder: str | Path, split: str, before: np.ndarray, after: np.ndarray) -> Path:
-    """Write <split>.npz with the pairs (before[i], after[i])."""
+def _check_shape(name: str, array: np.ndarray, shape: tuple) -> None:
+    """shape may hold None where any size is accepted."""
+    expected = "(" + ", ".join("any" if size is None else str(size) for size in shape) + ")"
+    if array.ndim != len(shape):
+        raise ValueError(f"{name} must have shape {expected}, got {array.shape}")
+    for size, wanted in zip(array.shape, shape):
+        if wanted is not None and size != wanted:
+            raise ValueError(f"{name} must have shape {expected}, got {array.shape}")
+
+
+def _check_codes(name: str, cells: np.ndarray, num_states: np.ndarray) -> None:
+    """Every cell of example i is a state of its automaton: 0 <= code < num_states[i]."""
+    if cells.size == 0:
+        return
+    if cells.min() < 0:
+        raise ValueError(f"{name}: cell codes must not be negative")
+    largest = cells.reshape(len(cells), -1).max(axis=1)
+    wrong = np.flatnonzero(largest >= num_states)
+    if wrong.size:
+        i = int(wrong[0])
+        raise ValueError(f"{name}: example {i} has code {int(largest[i])}, "
+                         f"but its automaton has {int(num_states[i])} states")
+
+
+def _check_labels(labels: dict[str, np.ndarray], n: int) -> dict[str, np.ndarray]:
+    missing = [key for key in LABEL_KEYS if key not in labels]
+    if missing:
+        raise ValueError(f"labels are missing: {', '.join(missing)}")
+    labels = {key: np.asarray(labels[key]) for key in LABEL_KEYS}
+    for key in LABEL_KEYS:
+        if key != "proportions":
+            _check_shape(key, labels[key], (n,))
+    _check_shape("proportions", labels["proportions"], (n, MAX_STATES))
+
+    if n and (labels["behaviour"].min() < 0 or labels["behaviour"].max() >= len(BEHAVIOURS)):
+        raise ValueError(f"behaviour must be a code between 0 and {len(BEHAVIOURS) - 1}")
+    if n and (labels["num_states"].min() < 1 or labels["num_states"].max() > MAX_STATES):
+        raise ValueError(f"num_states must be between 1 and {MAX_STATES}")
+    if n:
+        columns = np.arange(MAX_STATES)
+        outside = labels["proportions"][columns >= labels["num_states"][:, None]]
+        if np.any(outside != 0):
+            raise ValueError("proportions must be 0 for the states an automaton does not have")
+    return labels
+
+
+def save_split(folder: str | Path, split: str, grids: np.ndarray, rules: np.ndarray,
+               labels: dict[str, np.ndarray], generations: np.ndarray, final_state: np.ndarray) -> Path:
+    """Write <split>.npz with N examples (see the arrays at the top of this file)."""
     _check_split(split)
-    before = np.asarray(before)
-    after = np.asarray(after)
-    if before.ndim != 3:
-        raise ValueError(f"before must have shape (N, H, W), got {before.shape}")
-    if before.shape != after.shape:
-        raise ValueError(f"before and after must have the same shape, got {before.shape} and {after.shape}")
-    if before.size and min(before.min(), after.min()) < 0:
-        raise ValueError("cell codes must not be negative")
+    grids = np.asarray(grids)
+    rules = np.asarray(rules)
+    generations = np.asarray(generations)
+    final_state = np.asarray(final_state)
+
+    _check_shape("grids", grids, (None, None, None))
+    n, rows, cols = grids.shape
+    _check_shape("rules", rules, (n, None))
+    _check_shape("generations", generations, (n, None, rows, cols))
+    _check_shape("final_state", final_state, (n, rows, cols))
+    if generations.shape[1] < 1:
+        raise ValueError("generations must hold at least the initial state")
+    labels = _check_labels(labels, n)
+
+    num_states = labels["num_states"]
+    _check_codes("grids", grids, num_states)
+    _check_codes("generations", generations, num_states)
+    _check_codes("final_state", final_state, num_states)
+    if not np.array_equal(generations[:, 0], grids):
+        raise ValueError("generations[:, 0] must be the initial states (grids)")
+
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{split}.npz"
-    # codes are small numbers (at most a few states), so one byte per cell is enough
-    np.savez_compressed(path, before=before.astype(np.uint8), after=after.astype(np.uint8))
+    # codes are small numbers (at most MAX_STATES states), so one byte per cell is enough
+    np.savez_compressed(
+        path,
+        grids=grids.astype(np.uint8),
+        rules=rules.astype(np.float32),
+        behaviour=labels["behaviour"].astype(np.int8),
+        proportions=labels["proportions"].astype(np.float32),
+        num_states=labels["num_states"].astype(np.uint8),
+        start=labels["start"].astype(np.int32),
+        length=labels["length"].astype(np.int32),
+        rule_id=labels["rule_id"].astype(np.int32),
+        generations=generations.astype(np.uint8),
+        final_state=final_state.astype(np.uint8),
+    )
     return path
 
 
@@ -138,188 +239,268 @@ def save_split(folder: str | Path, split: str, before: np.ndarray, after: np.nda
 # ---------------------------------------------------------------------------
 
 def load_info(folder: str | Path) -> dict[str, Any]:
-    """Read info.json and add "num_states" (the number of state names)."""
+    """Read info.json."""
     path = Path(folder) / INFO_FILE
-    info = json.loads(path.read_text(encoding="utf-8"))
-    missing = [key for key in REQUIRED_INFO_KEYS if key not in info]
-    if missing:
-        raise ValueError(f"{path} is missing: {', '.join(missing)}")
-    info["num_states"] = len(info["states"])
-    return info
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_pairs(folder: str | Path, split: str) -> tuple[np.ndarray, np.ndarray]:
-    """The raw pairs of one split, as state codes: before (N, H, W), after (N, H, W)."""
-    _check_split(split)
-    with np.load(Path(folder) / f"{split}.npz") as data:
-        return data["before"].astype(np.int64), data["after"].astype(np.int64)
+def load_split(folder: str | Path, split: str) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray], dict[str, Any]]:
+    """One part of the dataset, ready for a network.
 
-
-def load_split(folder: str | Path, split: str) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-    """One split, ready for a network.
-
-    Returns (X, Y, info):
-        X    – (N, num_states, H, W) float32, generation t, one-hot
-        Y    – (N, H, W) int64, generation t+1, state codes
-        info – the content of info.json, with "num_states" added
+    Returns (grids, rules, labels, info):
+        grids  – (N, MAX_STATES, H, W) float32, the initial states, one-hot
+        rules  – (N, RULE_DIM) float32
+        labels – {"behaviour", "num_states", "start", "length", "rule_id"}: (N,) int64,
+                 "proportions": (N, MAX_STATES) float32
+        info   – the content of info.json
     """
     _check_split(split)
     info = load_info(folder)
-    before, after = load_pairs(folder, split)
-    return encode(before, info["num_states"]), after, info
+    with np.load(Path(folder) / f"{split}.npz") as data:
+        grids = encode(data["grids"].astype(np.int64), MAX_STATES)
+        rules = data["rules"].astype(np.float32)
+        labels = {}
+        for key in LABEL_KEYS:
+            labels[key] = data[key].astype(np.float32 if key == "proportions" else np.int64)
+    return grids, rules, labels, info
 
 
+def load_generations(folder: str | Path, split: str) -> tuple[np.ndarray, np.ndarray]:
+    """The generations of one part, as state codes (uint8).
+
+    Returns (generations, final_state):
+        generations – (N, G + 1, H, W), the initial state and the first G generations
+        final_state – (N, H, W), generation L
+    """
+    _check_split(split)
+    with np.load(Path(folder) / f"{split}.npz") as data:
+        return data["generations"], data["final_state"]
+
+
+# ---------------------------------------------------------------------------
 # The configuration file
+# ---------------------------------------------------------------------------
+
+DEFAULT_GENERATIONS = 10
 
 
-def split_counts(simulations: int, split: dict[str, float]) -> dict[str, int]:
-    """How many whole simulations go to each part.
+def split_counts(total: int, split: dict[str, float]) -> dict[str, int]:
+    """How many whole rules go to each part.
 
     val and test are rounded, train gets the rest, so the three always add up
-    to the number of simulations. Example: 200 with 0.7 / 0.15 / 0.15 -> 140 / 30 / 30.
+    to the total. Example: 1000 with 0.7 / 0.15 / 0.15 -> 700 / 150 / 150.
     """
-    val = round(simulations * split["val"])
-    test = round(simulations * split["test"])
-    return {"train": simulations - val - test, "val": val, "test": test}
+    val = round(total * split["val"])
+    test = round(total * split["test"])
+    return {"train": total - val - test, "val": val, "test": test}
 
 
-def _check_proportions(config: dict) -> list:
-    issues = []
-    split = config["split"]
+def _check_split_sum(split: dict) -> list:
     total = split["train"] + split["val"] + split["test"]
-   
     if abs(total - 1.0) > 1e-9:
         message = f"train + val + test must be 1, got {total:g}."
-        issues.append(make_issue("SPLIT", ["split"], message))
-        return issues
-
-    for index, entry in enumerate(config["automata"]):
-        counts = split_counts(entry["simulations"], split)
-        empty = [part for part in SPLITS if counts[part] < 1]
-        if empty:
-            message = (f"{entry['simulations']} simulations are too few: "
-                       f"{', '.join(empty)} would get no simulation")
-            issues.append(make_issue("TOO_FEW_SIMULATIONS", ["automata", index, "simulations"], message))
-    return issues
+        return [make_issue("SPLIT", ["split"], message)]
+    return []
 
 
-def _random_start(raw_exp: dict) -> bool:
-    """True if the initial state changes with the seed."""
-    initial = raw_exp["initial_state"]
-    if initial["cells"]["mode"] == "random":
-        return True
-    for spec in initial.get("values", {}).values():
-        if spec["mode"] == "random":
-            return True
-    return False
-
-
-def _experiment_issue(issue: dict, index: int, experiment: str) -> dict:
-    """An issue found inside an experiment or automaton file, shown at its entry in the configuration."""
+def _file_issue(issue: dict, path: list, file: str) -> dict:
+    """An issue found inside an automaton or experiment file, shown where the configuration names it."""
     where = f" at {issue['where']}" if issue["where"] else ""
-    message = f"{experiment}{where}: {issue['message']}"
-    return make_issue(issue["code"], ["automata", index, "experiment"], message, issue["level"])
+    return make_issue(issue["code"], path, f"{file}{where}: {issue['message']}", issue["level"])
 
 
-def _prepare_entry(entry: dict, index: int, project_root) -> tuple[dict | None, list]:
-    """Read the experiment of one entry, apply the entry's changes and check the result.
+def _family_problem(raw_aut: dict) -> str | None:
+    """Why an automaton is not one the experiment can use, or None if it is."""
+    if raw_aut["kind"] != "cells":
+        return "it has agents; the experiment only uses grids of cells"
+    if raw_aut.get("variables"):
+        return "it has number variables; the experiment only uses states"
+    neighborhood = raw_aut["neighborhood"]
+    if neighborhood["type"] != "moore" or neighborhood.get("radius", 1) != 1:
+        return "the experiment only uses the Moore neighborhood with radius 1"
+    if not 2 <= len(raw_aut["states"]) <= MAX_STATES:
+        return f"it has {len(raw_aut['states'])} states; the experiment uses 2 to {MAX_STATES}"
+    return None
 
-    Returns (prepared entry, issues). The prepared entry is None if there is any error.
+
+def common_experiment(automaton_path: str, raw_aut: dict, world: dict, limit: int,
+                      parameters: dict | None = None) -> dict:
+    """The experiment every example of an automaton runs in.
+
+    The same toroidal world for every automaton, a random initial state (the
+    proportions here are only a placeholder: every example gets its own) and
+    the generations needed for the labels.
     """
-    path = entry["experiment"]
-    raw_exp, problem = read_json(path, project_root)
-    if problem is not None:
-        return None, [_experiment_issue(problem, index, path)]
-    if not isinstance(raw_exp, dict) or not isinstance(raw_exp.get("automaton"), str):
-        message = f"{path} is not an experiment (it needs an 'automaton' path)."
-        return None, [make_issue("SCHEMA", ["automata", index, "experiment"], message)]
+    names = [state["name"] for state in raw_aut["states"]]
+    raw_exp = {
+        "format_version": "2.0",
+        "automaton": automaton_path,
+        "world": {"rows": world["rows"], "cols": world["cols"], "boundary": "toroidal"},
+        "initial_state": {"cells": {"mode": "random", "proportions": {name: 1 / len(names) for name in names}}},
+        "generations": limit,
+        "storage": {"mode": "all"},
+        "seed": 0,
+    }
+    if parameters:
+        raw_exp["parameters"] = dict(parameters)
+    return raw_exp
 
-    raw_aut, problem = read_json(raw_exp["automaton"], project_root)
+
+def _prepare_rule(automaton_path: str, parameters: dict, raw_config: dict, path: list,
+                  project_root, keep_warnings: bool = True) -> tuple[dict | None, list]:
+    """Read one automaton, check that the experiment can use it and load it in the common world.
+
+    Returns (rule, issues); rule is None if there is any error.
+    """
+    raw_aut, problem = read_json(automaton_path, project_root)
     if problem is not None:
-        return None, [_experiment_issue(problem, index, path)]
+        return None, [_file_issue(problem, path, automaton_path)]
 
     issues = []
     for issue in validate_automaton(raw_aut):
-        issues.append(_experiment_issue(issue, index, raw_exp["automaton"]))
+        if keep_warnings or issue["level"] == "error":
+            issues.append(_file_issue(issue, path, automaton_path))
     if has_errors(issues):
         return None, issues
-    if raw_aut["kind"] != "cells":
-        message = (f"{raw_exp['automaton']} is an automaton with agents; "
-                   f"the dataset only holds grids of cells.")
-        return None, [make_issue("AGENTS_NOT_SUPPORTED", ["automata", index, "experiment"], message)]
 
-    # the same experiment, with the size, parameters and length asked for here
-    raw_exp = copy.deepcopy(raw_exp)
-    raw_exp["world"].update(entry.get("world", {}))
-    if "parameters" in entry:
-        raw_exp["parameters"] = {**raw_exp.get("parameters", {}), **entry["parameters"]}
-    raw_exp["generations"] = entry["steps"]
-    raw_exp["storage"] = {"mode": "all"}
-    raw_exp["seed"] = 0        # every simulation gets its own seed when the data is built
+    reason = _family_problem(raw_aut)
+    if reason is not None:
+        return None, issues + [make_issue("NOT_IN_FAMILY", path, f"{automaton_path}: {reason}.")]
 
+    raw_exp = common_experiment(automaton_path, raw_aut, raw_config["world"], raw_config["limit"], parameters)
     for issue in validate_experiment(raw_exp, raw_aut):
-        issues.append(_experiment_issue(issue, index, path))
+        if keep_warnings or issue["level"] == "error":
+            issues.append(_file_issue(issue, path, automaton_path))
     if has_errors(issues):
         return None, issues
 
     automaton = load_automaton(raw_aut, raw_exp)
-    experiment = load_experiment(raw_exp, automaton)
-    if is_deterministic(automaton) and not _random_start(raw_exp):
-        message = (f"{path} always starts from the same grid and {raw_exp['automaton']} has no "
-                   f"randomness, so all {entry['simulations']} simulations would be identical. "
-                   f"Use an experiment with a random initial state.")
-        issues.append(make_issue("SAME_START", ["automata", index, "experiment"], message))
-        return None, issues
+    if not is_deterministic(automaton):
+        message = f"{automaton_path}: it has random rules; the experiment only uses deterministic automata."
+        return None, issues + [make_issue("NOT_IN_FAMILY", path, message)]
 
-    prepared = {
-        "experiment_path": path,
-        "folder": Path(path).stem,
-        "simulations": entry["simulations"],
-        "steps": entry["steps"],
-        "max_still_pairs": entry.get("max_still_pairs"),
+    rule = {
+        "automaton_path": automaton_path,
+        "automaton_name": raw_aut["name"],
+        "states": [state["name"] for state in raw_aut["states"]],
         "raw_automaton": raw_aut,
         "raw_experiment": raw_exp,
         "automaton": automaton,
-        "experiment": experiment,
+        "experiment": load_experiment(raw_exp, automaton),
     }
-    return prepared, issues
+    return rule, issues
+
+
+def _automaton_files(spec: dict, project_root) -> tuple[list[str], list]:
+    """The automaton files of the random rules, as paths relative to the project."""
+    path = ["random_automata", "folder"]
+    folder = safe_path(spec["folder"], project_root)
+    if folder is None:
+        message = f"{spec['folder']} is outside the project folder."
+        return [], [make_issue("PATH_OUTSIDE_PROJECT", path, message)]
+    if not folder.is_dir():
+        message = f"{spec['folder']} is not a folder."
+        return [], [make_issue("RANDOM_AUTOMATA_FOLDER", path, message)]
+
+    files = []
+    for file in sorted(folder.glob("*.json")):
+        files.append((Path(spec["folder"]) / file.name).as_posix())
+    wanted = spec.get("count", len(files))
+    if not files or wanted > len(files):
+        message = f"{spec['folder']} has {len(files)} automaton files, {wanted} are needed."
+        return [], [make_issue("NOT_ENOUGH_AUTOMATA", ["random_automata"], message)]
+    return files[:wanted], []
+
+
+def _random_rules(raw_config: dict, project_root) -> tuple[list, list]:
+    spec = raw_config["random_automata"]
+    files, issues = _automaton_files(spec, project_root)
+    if issues:
+        return [], issues
+
+    counts = split_counts(len(files), raw_config["split"])
+    empty = [part for part, count in counts.items() if count < 1]
+    if empty:
+        message = f"{len(files)} rules are too few: {', '.join(empty)} would get no rule."
+        issues.append(make_issue("TOO_FEW_RULES", ["random_automata"], message))
+
+    rules = []
+    for file in files:
+        # generated files: only their errors are shown, a warning on each of hundreds of files would hide them
+        rule, rule_issues = _prepare_rule(file, {}, raw_config, ["random_automata", "folder"],
+                                          project_root, keep_warnings=False)
+        issues += rule_issues
+        if rule is not None:
+            rule["name"] = Path(file).stem
+            rule["starts"] = spec["starts"]
+            rules.append(rule)
+    return rules, issues
+
+
+def _known_automata(raw_config: dict, project_root) -> tuple[list, list]:
+    issues = []
+    known = []
+    seen = {}
+    for index, entry in enumerate(raw_config.get("known", [])):
+        path = ["known", index, "experiment"]
+        name = Path(entry["experiment"]).stem
+        if name in seen:
+            message = f"{entry['experiment']} is used twice (also at /known/{seen[name]})."
+            issues.append(make_issue("DUPLICATE_EXPERIMENT", path, message))
+            continue
+        seen[name] = index
+
+        raw_exp, problem = read_json(entry["experiment"], project_root)
+        if problem is not None:
+            issues.append(_file_issue(problem, path, entry["experiment"]))
+            continue
+        if not isinstance(raw_exp, dict) or not isinstance(raw_exp.get("automaton"), str):
+            message = f"{entry['experiment']} is not an experiment (it needs an 'automaton' path)."
+            issues.append(make_issue("SCHEMA", path, message))
+            continue
+
+        parameters = {**raw_exp.get("parameters", {}), **entry.get("parameters", {})}
+        rule, rule_issues = _prepare_rule(raw_exp["automaton"], parameters, raw_config, path, project_root)
+        issues += rule_issues
+        if rule is not None:
+            rule["name"] = name
+            rule["starts"] = entry["starts"]
+            known.append(rule)
+    return known, issues
 
 
 def check_config(raw_config, project_root=PROJECT_ROOT) -> tuple[dict | None, list]:
     """Check a configuration already read from JSON.
 
-    Returns (config, issues). config is None if there is any error; otherwise every
-    entry of config["automata"] also holds its loaded automaton and experiment.
+    Returns (config, issues). config is None if there is any error; otherwise
+    config["rules"] (the random rules) and config["known"] hold every automaton
+    loaded in the common world, with its name and its number of initial states.
     """
     issues = check_form(raw_config, "dataset")
     if has_errors(issues):
         return None, issues
 
-    issues += _check_proportions(raw_config)
+    issues += _check_split_sum(raw_config["split"])
+    generations = raw_config.get("generations", DEFAULT_GENERATIONS)
+    if generations > raw_config["limit"]:
+        message = f"{generations} generations are kept, but only {raw_config['limit']} are simulated (limit)."
+        issues.append(make_issue("TOO_MANY_GENERATIONS", ["generations"], message))
 
-    seen = {}
-    for index, entry in enumerate(raw_config["automata"]):
-        folder = Path(entry["experiment"]).stem
-        
-        if folder in seen:
-            message = (f"{entry['experiment']} is used twice (also at /automata/{seen[folder]}); "
-                       f"each experiment gets one folder in the dataset.")
-            issues.append(make_issue("DUPLICATE_EXPERIMENT", ["automata", index, "experiment"], message))
-        seen.setdefault(folder, index)
-
-    prepared_entries = []
-    for index, entry in enumerate(raw_config["automata"]):
-        prepared, entry_issues = _prepare_entry(entry, index, project_root)
-        issues += entry_issues
-        prepared_entries.append(prepared)
-
+    rules, rule_issues = _random_rules(raw_config, project_root)
+    known, known_issues = _known_automata(raw_config, project_root)
+    issues += rule_issues + known_issues
     if has_errors(issues):
         return None, issues
+
     config = {
         "name": raw_config["name"],
         "seed": raw_config["seed"],
         "split": dict(raw_config["split"]),
-        "automata": prepared_entries,
+        "world": dict(raw_config["world"]),
+        "limit": raw_config["limit"],
+        "generations": generations,
+        "rules": rules,
+        "known": known,
         "raw": raw_config,
     }
     return config, issues
@@ -328,14 +509,32 @@ def check_config(raw_config, project_root=PROJECT_ROOT) -> tuple[dict | None, li
 def read_config(path, project_root=PROJECT_ROOT) -> tuple[dict | None, list]:
     """Read and check a configuration file. Returns (config, issues), like check_config."""
     raw_config, problem = read_json(path, project_root)
-   
     if problem is not None:
         return None, [problem]
     return check_config(raw_config, project_root)
 
 
+def describe(config: dict) -> list[str]:
+    """What a checked configuration will generate, in a few lines of text."""
+    world = config["world"]
+    counts = split_counts(len(config["rules"]), config["split"])
+    starts = config["rules"][0]["starts"]
+    lines = [
+        f"world {world['rows']} x {world['cols']} (toroidal), limit {config['limit']}, "
+        f"first {config['generations']} generations kept",
+        f"random rules: {len(config['rules'])} from {config['raw']['random_automata']['folder']}, "
+        f"train / val / test: {counts['train']} / {counts['val']} / {counts['test']}, "
+        f"{starts} initial states each -> {len(config['rules']) * starts} examples",
+    ]
+    if config["known"]:
+        names = ", ".join(f"{rule['name']} ({rule['starts']})" for rule in config["known"])
+        total = sum(rule["starts"] for rule in config["known"])
+        lines.append(f"known: {names} -> {total} examples")
+    return lines
+
+
 # ---------------------------------------------------------------------------
-# Running the simulations
+# Random numbers
 # ---------------------------------------------------------------------------
 
 def simulation_rng(seed: int, folder: str, number: int) -> np.random.Generator:
@@ -347,77 +546,6 @@ def simulation_rng(seed: int, folder: str, number: int) -> np.random.Generator:
     """
     automaton_key = zlib.crc32(folder.encode("utf-8"))
     return np.random.default_rng([seed, automaton_key, number])
-
-
-def simulate(entry: dict, seed: int, number: int) -> np.ndarray:
-    """Run simulation `number` of one configuration entry.
-
-    Returns every generation, the initial one included: shape (steps + 1, H, W).
-    """
-    rng = simulation_rng(seed, entry["folder"], number)
-    start = create_initial_state(entry["automaton"], entry["experiment"], rng)
-    result = run(entry["automaton"], start, entry["steps"], {"mode": "all"}, rng=rng)
-    return np.stack([state["cells"] for state in result["states"]])
-
-
-# ---------------------------------------------------------------------------
-# From simulations to pairs
-# ---------------------------------------------------------------------------
-
-def split_simulations(simulations: int, split: dict[str, float]) -> dict[str, range]:
-    """The numbers of the simulations in each part: the first ones train, then val, then test.
-
-    Whole simulations go to one part. Two generations of the same simulation look
-    almost the same, so if one were in train and the next one in test, the test
-    would be too easy.
-    """
-    counts = split_counts(simulations, split)
-    first_val = counts["train"]
-    first_test = first_val + counts["val"]
-    return {
-        "train": range(0, first_val),
-        "val": range(first_val, first_test),
-        "test": range(first_test, simulations),
-    }
-
-
-def pairs_of(grids: np.ndarray, max_still_pairs: int | None = None) -> tuple[np.ndarray, np.ndarray, int]:
-    """The pairs (t, t+1) of one simulation.
-
-    A pair is "still" when the grid did not change. A simulation that stops
-    changing early would fill the dataset with copies of the same pair, so only
-    the first max_still_pairs still pairs are kept (all of them if it is None).
-    Returns (before, after, number of still pairs left out).
-    """
-    before, after = grids[:-1], grids[1:]
-    if max_still_pairs is None:
-        return before, after, 0
-    still = np.all(before == after, axis=(1, 2))
-    still_seen = np.cumsum(still)
-    keep = ~still | (still_seen <= max_still_pairs)
-    return before[keep], after[keep], int(np.count_nonzero(~keep))
-
-
-def collect_pairs(entry: dict, seed: int, numbers) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
-    """Run the given simulations of one entry and put all their pairs together.
-
-    Returns (before, after, counts): before and after have shape (N, H, W);
-    counts says how many simulations ran, how many pairs were kept and left out.
-    """
-    all_before, all_after = [], []
-    counts = {"simulations": 0, "pairs": 0, "still_pairs_left_out": 0}
-    for number in numbers:
-        before, after, left_out = pairs_of(simulate(entry, seed, number), entry["max_still_pairs"])
-        all_before.append(before)
-        all_after.append(after)
-        counts["simulations"] += 1
-        counts["pairs"] += len(before)
-        counts["still_pairs_left_out"] += left_out
-    if not all_before:
-        rows, cols = entry["raw_experiment"]["world"]["rows"], entry["raw_experiment"]["world"]["cols"]
-        empty = np.zeros((0, rows, cols), dtype=np.int64)
-        return empty, empty.copy(), counts
-    return np.concatenate(all_before), np.concatenate(all_after), counts
 
 
 # ---------------------------------------------------------------------------
@@ -435,62 +563,3 @@ def config_fingerprint(raw_config: dict) -> str:
     """
     text = json.dumps(raw_config, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-
-
-def _info(config: dict, entry: dict, parts: dict, counts: dict) -> dict:
-    """What info.json says about the data of one automaton."""
-    automaton = entry["automaton"]
-    codes = automaton["state_codes"]
-    states = sorted(codes, key=codes.get)             # names in code order: states[code]
-    world = entry["raw_experiment"]["world"]
-    return {
-        "automaton": automaton["name"],
-        "states": states,
-        "boundary": world["boundary"],
-        "outside_code": automaton["world"]["outside_code"],     # None for toroidal grids
-        "neighborhood": automaton["neighborhood"]["type"],
-        "rows": world["rows"],
-        "cols": world["cols"],
-        "experiment": entry["experiment_path"],
-        "steps": entry["steps"],
-        "max_still_pairs": entry["max_still_pairs"],
-        "simulations": {part: [numbers.start, numbers.stop] for part, numbers in parts.items()},
-        "counts": counts,
-        "seed": config["seed"],
-        "config_fingerprint": config_fingerprint(config["raw"]),
-    }
-
-
-def build_dataset(config: dict, output=DEFAULT_OUTPUT, overwrite: bool = False, report=None) -> Path:
-    """Run every simulation of a checked configuration and write the dataset.
-
-    Writes <output>/<name>/config.json (the configuration used) and, for every
-    automaton, a folder with info.json and train.npz, val.npz, test.npz.
-    An existing dataset with the same name is replaced only if overwrite is True.
-    report, if given, is called after each automaton with (folder name, info).
-    Returns the folder of the dataset.
-    """
-    output = Path(output)
-    target = output / config["name"]
-    if target.exists():
-        if not overwrite:
-            raise FileExistsError(f"{target} already exists; use overwrite to replace it.")
-        shutil.rmtree(target)        # the name only has letters, digits, _ and -, so it stays in output
-
-    target.mkdir(parents=True)
-    (target / "config.json").write_text(
-        json.dumps(config["raw"], indent=2, ensure_ascii=False), encoding="utf-8")
-
-    for entry in config["automata"]:
-        started = time.perf_counter()
-        folder = target / entry["folder"]
-        parts = split_simulations(entry["simulations"], config["split"])
-        counts = {}
-        for part, numbers in parts.items():
-            before, after, counts[part] = collect_pairs(entry, config["seed"], numbers)
-            save_split(folder, part, before, after)
-        info = _info(config, entry, parts, counts)
-        save_info(folder, info)
-        if report is not None:
-            report(entry["folder"], {**info, "seconds": time.perf_counter() - started})
-    return target

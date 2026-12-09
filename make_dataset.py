@@ -1,21 +1,19 @@
-"""Generate a dataset of generations for the neural network experiments (Deliverable 3).
+"""Generate a dataset of generations for the neural network experiment (Deliverable 3).
 
 Usage (from the project folder):
     python make_dataset.py datasets/configs/small.json
-    python make_dataset.py datasets/configs/main.json --overwrite
-    python make_dataset.py datasets/configs/small.json --output some/other/folder
 
-The configuration is checked first; every problem is printed and nothing is
-written if there is an error. The data goes to datasets/generated/<name>/.
+The configuration is checked first; every problem is printed. If it is valid,
+the command shows what the dataset will hold: the world, the random rules and
+how they are split, the known automata and the number of examples.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-import time
 
-from cellab.dataset import DEFAULT_OUTPUT, build_dataset, read_config
+from cellab.dataset import describe, read_config
 from cellab.validator import has_errors
 
 
@@ -24,24 +22,9 @@ def _print_issues(issues: list) -> None:
         print(f"  [{issue['level']}] [{issue['code']}] {issue['where']}: {issue['message']}")
 
 
-def _report(folder: str, info: dict) -> None:
-    counts = info["counts"]
-    pairs = " / ".join(f"{counts[part]['pairs']}" for part in ("train", "val", "test"))
-    left_out = sum(counts[part]["still_pairs_left_out"] for part in counts)
-    size = f"{info['rows']} x {info['cols']}"
-    line = f"  {folder:<32} {size:>10}   pairs train/val/test: {pairs}"
-    if left_out:
-        line += f"   (still pairs left out: {left_out})"
-    print(f"{line}   {info['seconds']:.1f} s")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate a dataset of generations from a configuration file.")
     parser.add_argument("config", help="configuration file, e.g. datasets/configs/small.json")
-    parser.add_argument("--output", default=str(DEFAULT_OUTPUT),
-                        help="folder that receives the dataset (default: datasets/generated)")
-    parser.add_argument("--overwrite", action="store_true",
-                        help="replace a dataset with the same name if it already exists")
     args = parser.parse_args(argv)
 
     config, issues = read_config(args.config)
@@ -49,18 +32,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Problems in {args.config}:")
         _print_issues(issues)
     if config is None or has_errors(issues):
-        print("Nothing was generated.")
+        print("The configuration has errors.")
         return 1
 
     print(f"Dataset '{config['name']}' from {args.config} (seed {config['seed']})")
-    started = time.perf_counter()
-    try:
-        target = build_dataset(config, args.output, overwrite=args.overwrite, report=_report)
-    except FileExistsError as error:
-        print(f"  {error}")
-        print("  Run again with --overwrite to replace it.")
-        return 1
-    print(f"Done in {time.perf_counter() - started:.1f} s: {target}")
+    for line in describe(config):
+        print(f"  {line}")
     return 0
 
 

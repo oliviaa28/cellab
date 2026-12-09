@@ -1,14 +1,14 @@
 {
   "name": "small",
-  "description": "A small dataset to start working with: two automata, a few simulations, generated in seconds.",
+  "description": "A small dataset to start working with: 20 sample rules and two known automata, generated in seconds.",
   "seed": 1,
   "split": {"train": 0.7, "val": 0.15, "test": 0.15},
-  "automata":
-   [
-    {"experiment": "experiments/rule_30_random.json", "simulations": 20, "steps": 30,
-     "world": {"cols": 64}},
-
-    {"experiment": "experiments/brians_brain_random.json", "simulations": 20, "steps": 30,
-     "world": {"rows": 32, "cols": 32}}
+  "world": {"rows": 16, "cols": 16},
+  "limit": 300,
+  "generations": 10,
+  "random_automata": {"folder": "datasets/random_automata_sample", "starts": 5},
+  "known": [
+    {"experiment": "experiments/brians_brain_random.json", "starts": 10},
+    {"experiment": "experiments/cyclic_random.json", "starts": 10}
   ]
 }
