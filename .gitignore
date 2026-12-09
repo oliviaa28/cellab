@@ -7,3 +7,4 @@ runs/
 .idea/
 datasets/generated/
 models/*.pt
+reports/d3/stand_in/

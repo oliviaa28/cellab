@@ -1,0 +1,10 @@
+{
+  "dataset": "datasets/generated/main",
+  "output": "reports/d3",
+  "parts": ["test", "known"],
+  "budgets": [10, 50, 100],
+  "models": {
+    "network": "models/behaviour_2d.pt",
+    "rule_only": "models/behaviour_2d_rule_only.pt"
+  }
+}
