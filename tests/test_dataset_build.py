@@ -1,11 +1,15 @@
-"""Tests for building a dataset: one example, and the fake pieces used until the real ones are ready."""
+"""Tests for building a dataset: one example, the fake pieces used until the real ones are ready,
+the split by rules and the whole dataset folder."""
+
+import json
 
 import numpy as np
 import pytest
 
 from cellab.dataset import (
-    BEHAVIOURS, MAX_STATES, RULE_DIM, example_rng, fake_encode_rule, fake_label_behaviour,
-    make_example, random_proportions, read_config,
+    BEHAVIOURS, MAX_STATES, RULE_DIM, SPLITS, behaviour_counts, build_dataset, check_config,
+    class_warnings, config_fingerprint, decode, example_rng, fake_encode_rule, fake_label_behaviour,
+    load_generations, load_info, load_split, make_example, random_proportions, read_config, split_rules,
 )
 from cellab.simulation import step
 
@@ -157,3 +161,207 @@ def test_fake_label_behaviour_has_the_right_form(small, number):
     assert sum(label["proportions"].values()) == pytest.approx(1.0)
     counted = np.mean(label["final_state"] == rule["automaton"]["state_codes"]["S0"])
     assert label["proportions"]["S0"] == pytest.approx(counted)
+
+
+# ---------------------------------------------------------------------------
+# which rules go to train, val and test
+# ---------------------------------------------------------------------------
+
+SPLIT = {"train": 0.7, "val": 0.15, "test": 0.15}
+
+NAMES = [f"rule_{n:03d}" for n in range(20)]
+
+
+def test_every_rule_is_in_exactly_one_part():
+    parts = split_rules(NAMES, SPLIT, seed=1)
+    assert [len(parts[part]) for part in ("train", "val", "test")] == [14, 3, 3]
+    assert sorted(parts["train"] + parts["val"] + parts["test"]) == NAMES
+
+
+def test_the_split_does_not_depend_on_the_order_of_the_names():
+    assert split_rules(NAMES, SPLIT, seed=1) == split_rules(NAMES[::-1], SPLIT, seed=1)
+
+
+def test_another_seed_gives_another_split():
+    assert split_rules(NAMES, SPLIT, seed=1) != split_rules(NAMES, SPLIT, seed=2)
+
+
+def test_the_rules_are_mixed_before_the_split():
+    assert split_rules(NAMES, SPLIT, seed=1)["test"] != NAMES[-3:]
+
+
+# ---------------------------------------------------------------------------
+# the whole dataset
+# ---------------------------------------------------------------------------
+
+TINY = {
+    "name": "tiny", "seed": 5,
+    "split": SPLIT,
+    "world": {"rows": 8, "cols": 8}, "limit": 20, "generations": 3,
+    "random_automata": {"folder": "datasets/random_automata_sample", "count": 7, "starts": 2},
+    "known": [{"experiment": "experiments/brians_brain_random.json", "starts": 3}],
+}
+
+
+def _check(raw):
+    config, issues = check_config(raw)
+    assert issues == []
+    return config
+
+
+@pytest.fixture
+def tiny():
+    return _check(TINY)
+
+
+def _build(config, folder, **extra):
+    return build_dataset(config, fake_encode_rule, fake_label_behaviour, folder, **extra)
+
+
+def test_build_writes_the_four_parts(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    assert target == tmp_path / "tiny"
+    names = sorted(path.name for path in target.iterdir())
+    assert names == ["config.json", "info.json", "known.npz", "test.npz", "train.npz", "val.npz"]
+    assert json.loads((target / "config.json").read_text(encoding="utf-8")) == TINY
+
+
+def test_the_parts_have_the_right_number_of_examples(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    # 7 rules -> 5 / 1 / 1, two initial states each; 3 initial states of Brian's Brain
+    expected = {"train": 10, "val": 2, "test": 2, "known": 3}
+    for part, n in expected.items():
+        grids, rules, labels, _ = load_split(target, part)
+        assert grids.shape == (n, MAX_STATES, 8, 8)
+        assert rules.shape == (n, RULE_DIM)
+        assert labels["behaviour"].shape == (n,)
+        generations, final_state = load_generations(target, part)
+        assert generations.shape == (n, 4, 8, 8)
+        assert final_state.shape == (n, 8, 8)
+
+
+def test_no_rule_is_in_two_parts(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    ids = {part: set(load_split(target, part)[2]["rule_id"].tolist()) for part in SPLITS}
+    for first in SPLITS:
+        for second in SPLITS:
+            if first != second:
+                assert not ids[first] & ids[second]
+
+
+def test_the_known_automata_are_only_in_known(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    info = load_info(target)
+    assert info["parts"]["known"]["rules"] == ["brians_brain_random"]
+    known_id = next(rule["rule_id"] for rule in info["rules"] if rule["name"] == "brians_brain_random")
+    assert set(load_split(target, "known")[2]["rule_id"].tolist()) == {known_id}
+
+
+def test_the_saved_examples_are_the_examples_of_the_rules(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    info = load_info(target)
+    rules = {rule["name"]: rule for rule in tiny["rules"] + tiny["known"]}
+    for part in SPLITS:
+        grids, _, labels, _ = load_split(target, part)
+        generations, final_state = load_generations(target, part)
+        names = info["parts"][part]["rules"]
+        index = 0
+        for name in names:
+            for number in range(rules[name]["starts"]):
+                example = make_example(rules[name], tiny, number, fake_label_behaviour)
+                assert np.array_equal(decode(grids[index]), example["grid"])
+                assert np.array_equal(generations[index], example["generations"])
+                assert np.array_equal(final_state[index], example["final_state"])
+                for key in ("behaviour", "start", "length", "num_states"):
+                    assert labels[key][index] == example[key]
+                assert np.allclose(labels["proportions"][index], example["proportions"])
+                index += 1
+        assert index == len(grids)
+
+
+def test_the_rule_vector_is_made_once_per_rule(tiny, tmp_path):
+    calls = []
+
+    def encode_rule(automaton):
+        calls.append(automaton["name"])
+        return np.full(RULE_DIM, len(calls), dtype=np.float32)
+
+    target = build_dataset(tiny, encode_rule, fake_label_behaviour, tmp_path)
+    assert len(calls) == 8                           # 7 random rules + Brian's Brain
+    _, rules, labels, _ = load_split(target, "train")
+    for rule_id in set(labels["rule_id"].tolist()):
+        vectors = rules[labels["rule_id"] == rule_id]
+        assert np.all(vectors == vectors[0])     # all examples of a rule share its vector
+
+
+def test_info_describes_the_dataset(tiny, tmp_path):
+    info = load_info(_build(tiny, tmp_path))
+    assert info["world"] == {"rows": 8, "cols": 8, "boundary": "toroidal"}
+    assert (info["limit"], info["generations"], info["max_states"]) == (20, 3, MAX_STATES)
+    assert info["behaviours"] == list(BEHAVIOURS)
+    assert info["config_fingerprint"] == config_fingerprint(TINY)
+    assert len(info["rules"]) == 8
+    for part in SPLITS:
+        assert sum(info["parts"][part]["behaviours"].values()) == info["parts"][part]["examples"]
+
+
+def test_a_rare_behaviour_gives_a_warning(tiny, tmp_path):
+    def always_stable(automaton, state, rng, limit):
+        label = fake_label_behaviour(automaton, state, rng, limit)
+        return {**label, "behaviour": "stable", "start": 0, "length": 1}
+
+    target = build_dataset(tiny, fake_encode_rule, always_stable, tmp_path)
+    warnings = load_info(target)["warnings"]
+    assert len(warnings) == 2
+    assert "'cycle'" in warnings[0] and "'no_repeat'" in warnings[1]
+
+
+def test_behaviour_counts_and_warnings():
+    counts = behaviour_counts(np.array([0, 0, 0, 0, 0, 0, 1, 1, 1, 2]))
+    assert counts == {"stable": 6, "cycle": 3, "no_repeat": 1}
+    assert class_warnings(counts) == ["only 10% of the examples are 'no_repeat' (less than 15%)"]
+
+
+def test_the_same_configuration_gives_the_same_data(tiny, tmp_path):
+    first = _build(tiny, tmp_path / "a")
+    second = _build(_check(TINY), tmp_path / "b")
+    for part in SPLITS:
+        with np.load(first / f"{part}.npz") as a, np.load(second / f"{part}.npz") as b:
+            for key in a.files:
+                assert np.array_equal(a[key], b[key])
+
+
+def test_another_seed_gives_other_data(tiny, tmp_path):
+    first = _build(tiny, tmp_path / "a")
+    second = _build(_check({**TINY, "seed": 6}), tmp_path / "b")
+    a_grids = load_generations(first, "known")[0]
+    b_grids = load_generations(second, "known")[0]
+    assert not np.array_equal(a_grids, b_grids)
+
+
+def test_without_known_automata_the_known_part_is_empty(tmp_path):
+    raw = {key: value for key, value in TINY.items() if key != "known"}
+    target = _build(_check(raw), tmp_path)
+    grids, rules, labels, _ = load_split(target, "known")
+    assert grids.shape == (0, MAX_STATES, 8, 8)
+    assert labels["behaviour"].shape == (0,)
+
+
+def test_an_existing_dataset_is_not_replaced_by_mistake(tiny, tmp_path):
+    _build(tiny, tmp_path)
+    with pytest.raises(FileExistsError):
+        _build(tiny, tmp_path)
+
+
+def test_overwrite_replaces_the_whole_dataset(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    (target / "old_file.txt").write_text("from an older configuration", encoding="utf-8")
+    _build(tiny, tmp_path, overwrite=True)
+    assert not (target / "old_file.txt").exists()
+    assert (target / "train.npz").is_file()
+
+
+def test_report_is_called_for_every_part(tiny, tmp_path):
+    seen = []
+    _build(tiny, tmp_path, report=lambda part, info: seen.append((part, info["examples"])))
+    assert seen == [("train", 10), ("val", 2), ("test", 2), ("known", 3)]

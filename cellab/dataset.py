@@ -43,13 +43,15 @@ checked against schema/dataset.schema.json): a folder of random rules, split
 between train, val and test by rule, and a few known automata of the project,
 kept apart for the final test. Every automaton runs in the same toroidal world,
 from random initial states. read_config() reads and checks such a file;
-make_dataset.py shows what it holds.
+build_dataset() makes every example and writes the dataset folder.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -641,3 +643,146 @@ def config_fingerprint(raw_config: dict) -> str:
     """
     text = json.dumps(raw_config, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+MIN_CLASS_SHARE = 0.15      # below this, a behaviour is too rare for the network to learn it well
+
+
+def split_rules(names: list[str], split: dict[str, float], seed: int) -> dict[str, list[str]]:
+    """Which rules go to train, val and test.
+
+    The names are put in order, shuffled with the seed and cut by split_counts,
+    so every rule goes to exactly one part, the same way every time.
+    """
+    order = sorted(names)
+    np.random.default_rng(seed).shuffle(order)
+    counts = split_counts(len(order), split)
+    end_train = counts["train"]
+    end_val = end_train + counts["val"]
+    return {"train": order[:end_train], "val": order[end_train:end_val], "test": order[end_val:]}
+
+
+def make_part(rules: list[dict], config: dict, rule_ids: dict[str, int],
+              encode_rule, label_behaviour) -> dict:
+    """All the examples of some rules, as the arrays save_split() writes."""
+    rows, cols = config["world"]["rows"], config["world"]["cols"]
+    grids, vectors, generations, final_states = [], [], [], []
+    labels = {key: [] for key in LABEL_KEYS}
+
+    for rule in rules:
+        vector = encode_rule(rule["automaton"])        # once per rule, the same for all its examples
+        for number in range(rule["starts"]):
+            example = make_example(rule, config, number, label_behaviour)
+            grids.append(example["grid"])
+            vectors.append(vector)
+            generations.append(example["generations"])
+            final_states.append(example["final_state"])
+            for key in LABEL_KEYS:
+                if key == "rule_id":
+                    labels[key].append(rule_ids[rule["name"]])
+                else:
+                    labels[key].append(example[key])
+
+    if not grids:       # a part with no example (no known automata, for example)
+        return {
+            "grids": np.zeros((0, rows, cols)),
+            "rules": np.zeros((0, RULE_DIM)),
+            "labels": {key: np.zeros((0, MAX_STATES) if key == "proportions" else 0) for key in LABEL_KEYS},
+            "generations": np.zeros((0, config["generations"] + 1, rows, cols)),
+            "final_state": np.zeros((0, rows, cols)),
+        }
+    return {
+        "grids": np.stack(grids),
+        "rules": np.stack(vectors),
+        "labels": {key: np.array(values) for key, values in labels.items()},
+        "generations": np.stack(generations),
+        "final_state": np.stack(final_states),
+    }
+
+
+def behaviour_counts(behaviour: np.ndarray) -> dict[str, int]:
+    """How many examples of each behaviour: {"stable": ..., "cycle": ..., "no_repeat": ...}."""
+    counts = {}
+    for code, name in enumerate(BEHAVIOURS):
+        counts[name] = int(np.sum(behaviour == code))
+    return counts
+
+
+def class_warnings(counts: dict[str, int]) -> list[str]:
+    """A warning for every behaviour with less than MIN_CLASS_SHARE of the examples."""
+    total = sum(counts.values())
+    warnings = []
+    for name, count in counts.items():
+        if total and count / total < MIN_CLASS_SHARE:
+            warnings.append(f"only {count / total:.0%} of the examples are '{name}' "
+                            f"(less than {MIN_CLASS_SHARE:.0%})")
+    return warnings
+
+
+def build_dataset(config: dict, encode_rule, label_behaviour, output=DEFAULT_OUTPUT,
+                  overwrite: bool = False, report=None) -> Path:
+    """Make every example and write the dataset folder <output>/<name>/.
+
+    encode_rule and label_behaviour are the real functions, or fake_encode_rule and
+    fake_label_behaviour while the real ones are not ready.
+    report(part, info_of_part), if given, is called after each part is written.
+    Returns the folder of the dataset.
+    """
+    target = Path(output) / config["name"]
+    if target.exists():
+        if not overwrite:
+            raise FileExistsError(f"{target} already exists.")
+        shutil.rmtree(target)       # nothing left from an older configuration
+    started = time.perf_counter()
+
+    # every rule gets a number; the known automata come after the random rules
+    all_rules = config["rules"] + config["known"]
+    rule_ids = {rule["name"]: number for number, rule in enumerate(all_rules)}
+    by_name = {rule["name"]: rule for rule in config["rules"]}
+
+    names = split_rules(list(by_name), config["split"], config["seed"])
+    rules_of_part = {part: [by_name[name] for name in names[part]] for part in ("train", "val", "test")}
+    rules_of_part["known"] = config["known"]
+
+    parts = {}
+    random_counts = {name: 0 for name in BEHAVIOURS}
+    for part in SPLITS:
+        arrays = make_part(rules_of_part[part], config, rule_ids, encode_rule, label_behaviour)
+        save_split(target, part, arrays["grids"], arrays["rules"], arrays["labels"],
+                   arrays["generations"], arrays["final_state"])
+        counts = behaviour_counts(arrays["labels"]["behaviour"])
+        parts[part] = {
+            "rules": [rule["name"] for rule in rules_of_part[part]],
+            "examples": len(arrays["grids"]),
+            "behaviours": counts,
+        }
+        if part != "known":
+            for name in BEHAVIOURS:
+                random_counts[name] += counts[name]
+        if report is not None:
+            report(part, parts[part])
+
+    rules_info = []
+    for rule in all_rules:
+        part = next(name for name in SPLITS if rule["name"] in parts[name]["rules"])
+        rules_info.append({"rule_id": rule_ids[rule["name"]], "name": rule["name"],
+                           "automaton": rule["automaton_name"], "file": rule["automaton_path"],
+                           "states": rule["states"], "part": part})
+
+    info = {
+        "name": config["name"],
+        "seed": config["seed"],
+        "world": {**config["world"], "boundary": "toroidal"},
+        "limit": config["limit"],
+        "generations": config["generations"],
+        "max_states": MAX_STATES,
+        "behaviours": list(BEHAVIOURS),
+        "parts": parts,
+        "rules": rules_info,
+        "warnings": class_warnings(random_counts),
+        "seconds": round(time.perf_counter() - started, 1),
+        "config_fingerprint": config_fingerprint(config["raw"]),
+    }
+    save_info(target, info)
+    (target / "config.json").write_text(json.dumps(config["raw"], indent=2, ensure_ascii=False), encoding="utf-8")
+    return target
