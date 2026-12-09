@@ -2,7 +2,6 @@
 and make_dataset.py."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -320,12 +319,9 @@ def test_the_command_stops_on_a_wrong_configuration(capsys):
 
 
 def test_the_main_configuration_is_valid():
-    raw = json.loads(Path(PROJECT_ROOT, "datasets/configs/main.json").read_text(encoding="utf-8"))
-    assert raw["random_automata"]["count"] == 1000
-    # the 1000 rules are added later in datasets/random_automata; the sample folder stands in for them
-    raw["random_automata"] = {"folder": "datasets/random_automata_sample", "starts": 5}
-    config, issues = check_config(raw)
+    config, issues = read_config("datasets/configs/main.json")
     assert not has_errors(issues), issues
+    assert len(config["rules"]) == 1000
     assert [rule["name"] for rule in config["known"]] == [
         "brians_brain_random", "cyclic_random", "crystal_growth_center", "forest_fire_statement", "voter_random"]
     assert all(rule["starts"] == 100 for rule in config["known"])

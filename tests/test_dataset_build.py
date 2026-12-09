@@ -510,3 +510,29 @@ def test_the_command_prints_the_warnings(output, capsys, monkeypatch):
     monkeypatch.setattr(make_dataset, "fake_label_behaviour", always_stable)
     assert make_dataset.main([SMALL, "--fake"]) == 0
     assert "Warning: only 0% of the examples are 'cycle'" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# with the real pieces: encode_rule and label_behaviour
+# ---------------------------------------------------------------------------
+
+def test_the_saved_labels_are_those_of_label_behaviour(tiny, tmp_path):
+    from cellab.behaviour import label_behaviour
+    from cellab.rule_encoding import encode_rule
+
+    target = build_dataset(tiny, encode_rule, label_behaviour, tmp_path)
+    assert load_info(target)["fake"] is False
+    rules = {rule["name"]: rule for rule in tiny["rules"] + tiny["known"]}
+    names = {rule["rule_id"]: rule["name"] for rule in load_info(target)["rules"]}
+    for part in SPLITS:
+        _, vectors, labels, _ = load_split(target, part)
+        generations, final_state = load_generations(target, part)
+        for i, rule_id in enumerate(labels["rule_id"].tolist()):
+            automaton = rules[names[rule_id]]["automaton"]
+            state = {"cells": generations[i, 0].astype(np.int64), "values": {}, "agents": [], "generation": 0}
+            label = label_behaviour(automaton, state, np.random.default_rng(0), tiny["limit"])
+            assert BEHAVIOURS[labels["behaviour"][i]] == label["behaviour"]
+            assert labels["start"][i] == (-1 if label["start"] is None else label["start"])
+            assert labels["length"][i] == (-1 if label["length"] is None else label["length"])
+            assert np.array_equal(final_state[i], label["final_state"])
+            assert np.array_equal(vectors[i], encode_rule(automaton))
