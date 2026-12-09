@@ -96,8 +96,9 @@ cellab/         pachetul Python
   storage.py          salvare, reincarcare, amprente
   questions.py        cele 5 intrebari
   random_automata.py  automate aleatoare (teste si set de date)
-  dataset.py          setul de date pentru reteaua neuronala (D3): formatul pe disc, codificarea one-hot
-docs/           agents.md: formatul pentru agenti, in detaliu
+  dataset.py          setul de date pentru reteaua neuronala (D3): configurarea, generarea, formatul pe disc
+  rule_encoding.py    regula unui automat D3 ca vector de lungime 2640
+docs/           agents.md: formatul pentru agenti; d3.md: experimentul D3 si setul de date
 tests/          teste; tests/invalid/ = fisiere gresite intentionat, cu eroarea asteptata
 runs/           rulari salvate (nu intra in git)
 datasets/       seturile de date pentru D3; datasets/generated/ nu intra in git (se regenereaza)
@@ -218,6 +219,18 @@ Fiecare stare are o amprenta (blake2b pe celule, valori si agenti). Cand o ampre
 simularea a intrat intr-un ciclu, iar starea dupa N generatii se afla fara a simula toate cele N.
 Daca automatul foloseste noroc in timpul rularii (probabilitati, `random()`, ordine `random`,
 `random_free`...), raspunsurile despre cicluri si stabilitate sunt doar observate (`"certain": false`).
+
+## D3: reteaua care prezice comportamentul
+
+Primind regula unui automat 2D (Moore, 2–4 stari, determinist) si starea initiala, reteaua prezice
+daca sistemul devine stabil, intra intr-un ciclu sau nu se repeta in 300 de generatii, si proportia
+fiecarei stari la final. Setul de date se genereaza cu:
+
+```
+python make_dataset.py datasets/configs/main.json
+```
+
+Detalii (familia de automate, impartirea pe reguli, formatul fisierelor): [docs/d3.md](docs/d3.md).
 
 ## Automate incluse
 

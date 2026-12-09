@@ -1,0 +1,17 @@
+{
+  "name": "main",
+  "description": "The dataset of the D3 experiment: 1000 random rules with 5 initial states each, split by rule, and 5 known automata with 100 initial states each, for testing only.",
+  "seed": 2026,
+  "split": {"train": 0.7, "val": 0.15, "test": 0.15},
+  "world": {"rows": 16, "cols": 16},
+  "limit": 300,
+  "generations": 10,
+  "random_automata": {"folder": "datasets/random_automata", "count": 1000, "starts": 5},
+  "known": [
+    {"experiment": "experiments/brians_brain_random.json", "starts": 100},
+    {"experiment": "experiments/cyclic_random.json", "starts": 100},
+    {"experiment": "experiments/crystal_growth_center.json", "starts": 100},
+    {"experiment": "experiments/forest_fire_statement.json", "starts": 100},
+    {"experiment": "experiments/voter_random.json", "starts": 100}
+  ]
+}
