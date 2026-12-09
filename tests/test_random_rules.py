@@ -63,8 +63,10 @@ def test_a_rule_of_a_full_class_is_thrown_away(monkeypatch):
 
 def test_the_behaviour_of_a_rule():
     raw = random_rule(np.random.default_rng(0))
-    assert rule_behaviour(raw, seed=1, number=0) in BEHAVIOURS
-    assert rule_behaviour(raw, seed=1, number=0) == rule_behaviour(raw, seed=1, number=0)
+    first = rule_behaviour(raw, seed=1, number=0)
+    again = rule_behaviour(raw, seed=1, number=0)
+    assert first in BEHAVIOURS
+    assert again == first
 
 
 @pytest.fixture
