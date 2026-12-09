@@ -1,0 +1,11 @@
+{
+  "format_version": "2.0",
+  "automaton": "automata/rule_30.json",
+  "world": {"rows": 1, "cols": 101, "boundary": "toroidal"},
+  "initial_state": {
+    "cells": {"mode": "random", "proportions": {"ON": 0.5, "OFF": 0.5}}
+  },
+  "generations": 50,
+  "storage": {"mode": "all"},
+  "seed": 30
+}

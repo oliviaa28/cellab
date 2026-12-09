@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cellab/dataset.schema.json",
+  "title": "CelLab dataset configuration (Deliverable 3)",
+  "type": "object",
+  "required": ["name", "seed", "split", "world", "limit", "random_automata"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Folder name of the dataset, under datasets/generated/"
+    },
+    "description": {
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "split": {
+      "type": "object",
+      "required": ["train", "val", "test"],
+      "additionalProperties": false,
+      "properties": {
+        "train": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "val": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "test": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      },
+      "description": "Shares of the random rules; every rule goes to exactly one part"
+    },
+    "world": {
+      "type": "object",
+      "required": ["rows", "cols"],
+      "additionalProperties": false,
+      "properties": {
+        "rows": {"type": "integer", "minimum": 3, "maximum": 256},
+        "cols": {"type": "integer", "minimum": 3, "maximum": 256}
+      },
+      "description": "The grid of every example, always toroidal"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000,
+      "description": "Generations simulated for the labels (L): stable, cycle or no repetition within L, proportions at L"
+    },
+    "generations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 10,
+      "description": "How many first generations are kept for every example, after the initial state"
+    },
+    "random_automata": {
+      "type": "object",
+      "required": ["folder", "starts"],
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Folder with one automaton file (.json) per rule"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Use only the first files, in name order; all of them if missing"
+        },
+        "starts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Random initial states for every rule"
+        }
+      }
+    },
+    "known": {
+      "type": "array",
+      "description": "Automata of the project, only in the 'known' part; the world and the initial state come from this file",
+      "items": {
+        "type": "object",
+        "required": ["experiment", "starts"],
+        "additionalProperties": false,
+        "properties": {
+          "experiment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An experiment file; only its automaton and parameters are used"
+          },
+          "starts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {"type": "number"},
+            "description": "Replaces parameters of the automaton, like in an experiment"
+          }
+        }
+      }
+    }
+  }
+}

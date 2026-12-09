@@ -1,0 +1,67 @@
+{
+  "format_version": "2.0",
+  "kind": "cells",
+  "name": "Sample rule 012",
+  "description": "Random rule for the small dataset, until the rules in datasets/random_automata are ready.",
+  "states": [
+    {
+      "name": "S0",
+      "symbol": "0",
+      "color": "#1E1E1E"
+    },
+    {
+      "name": "S1",
+      "symbol": "1",
+      "color": "#F2C14E"
+    }
+  ],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "rules": [
+    {
+      "from": "*",
+      "to": "S0",
+      "when": {
+        "any": [
+          {
+            "count": "S0",
+            "in": [
+              3,
+              4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "from": "S1",
+      "to": "S0",
+      "when": {
+        "all": [
+          {
+            "count": "S0",
+            "in": [
+              1,
+              6
+            ]
+          },
+          {
+            "count": "S1",
+            "in": [
+              3
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "from": [
+        "S1",
+        "S0"
+      ],
+      "to": "S1"
+    }
+  ]
+}
