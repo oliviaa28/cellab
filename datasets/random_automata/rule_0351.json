@@ -1,0 +1,96 @@
+{
+  "format_version": "2.0",
+  "kind": "cells",
+  "name": "Random rule 0351",
+  "states": [
+    {
+      "name": "S0",
+      "symbol": "0",
+      "color": "#1E1E1E"
+    },
+    {
+      "name": "S1",
+      "symbol": "1",
+      "color": "#F2C14E"
+    }
+  ],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "rules": [
+    {
+      "from": "S1",
+      "to": "S0",
+      "when": {
+        "any": [
+          {
+            "count": "S1",
+            "min": 3,
+            "max": 6
+          }
+        ]
+      }
+    },
+    {
+      "from": "*",
+      "to": "S1"
+    },
+    {
+      "from": [
+        "S1",
+        "S0"
+      ],
+      "to": "S0",
+      "when": {
+        "count": "S1",
+        "in": [
+          1,
+          5
+        ]
+      }
+    },
+    {
+      "from": "S0",
+      "to": "S1",
+      "when": {
+        "not": {
+          "count": "S0",
+          "in": [
+            1,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        "S1",
+        "S0"
+      ],
+      "to": "S1",
+      "when": {
+        "count": "S0",
+        "min": 2,
+        "max": 5
+      }
+    },
+    {
+      "from": "*",
+      "to": "S0"
+    },
+    {
+      "from": [
+        "S0",
+        "S1"
+      ],
+      "to": "S0",
+      "when": {
+        "count": "S0",
+        "min": 7,
+        "max": 7
+      }
+    }
+  ],
+  "description": "Random rule of the D3 dataset (make_random_rules.py, seed 2026, number 351)."
+}

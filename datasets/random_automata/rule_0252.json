@@ -1,0 +1,44 @@
+{
+  "format_version": "2.0",
+  "kind": "cells",
+  "name": "Random rule 0252",
+  "states": [
+    {
+      "name": "S0",
+      "symbol": "0",
+      "color": "#1E1E1E"
+    },
+    {
+      "name": "S1",
+      "symbol": "1",
+      "color": "#F2C14E"
+    }
+  ],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "rules": [
+    {
+      "from": "S0",
+      "to": "S1"
+    },
+    {
+      "from": [
+        "S0",
+        "S1"
+      ],
+      "to": "S0",
+      "when": {
+        "count": "S0",
+        "min": 5,
+        "max": 6
+      }
+    },
+    {
+      "from": "S0",
+      "to": "S1"
+    }
+  ],
+  "description": "Random rule of the D3 dataset (make_random_rules.py, seed 2026, number 252)."
+}

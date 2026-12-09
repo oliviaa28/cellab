@@ -98,6 +98,8 @@ cellab/         pachetul Python
   random_automata.py  automate aleatoare (teste si set de date)
   dataset.py          setul de date pentru reteaua neuronala (D3): configurarea, generarea, formatul pe disc
   rule_encoding.py    regula unui automat D3 ca vector de lungime 2640
+  behaviour.py        eticheta unui exemplu D3 (stable / cycle / no_repeat, proportiile finale)
+  evaluation.py       evaluarea retelei D3
 docs/           agents.md: formatul pentru agenti; d3.md: experimentul D3 si setul de date; interface.md: interfata
 interface/      paginile interfetei (HTML, se deschid direct in browser); datele lor se scriu cu export_interface.py
 tests/          teste; tests/invalid/ = fisiere gresite intentionat, cu eroarea asteptata
@@ -230,6 +232,8 @@ fiecarei stari la final. Setul de date se genereaza cu:
 ```
 python make_dataset.py datasets/configs/main.json
 ```
+
+Regulile aleatoare din `datasets/random_automata/` sunt facute cu `python make_random_rules.py`.
 
 Detalii (familia de automate, impartirea pe reguli, formatul fisierelor): [docs/d3.md](docs/d3.md).
 

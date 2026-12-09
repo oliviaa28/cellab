@@ -1,0 +1,116 @@
+{
+  "format_version": "2.0",
+  "kind": "cells",
+  "name": "Random rule 0463",
+  "states": [
+    {
+      "name": "S0",
+      "symbol": "0",
+      "color": "#1E1E1E"
+    },
+    {
+      "name": "S1",
+      "symbol": "1",
+      "color": "#F2C14E"
+    },
+    {
+      "name": "S2",
+      "symbol": "2",
+      "color": "#3A7BD5"
+    }
+  ],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "rules": [
+    {
+      "from": "S1",
+      "to": "S1",
+      "when": {
+        "all": [
+          {
+            "count": "S1",
+            "min": 7,
+            "max": 8
+          }
+        ]
+      }
+    },
+    {
+      "from": [
+        "S0",
+        "S2",
+        "S1"
+      ],
+      "to": "S2",
+      "when": {
+        "all": [
+          {
+            "count": "S1",
+            "min": 7,
+            "max": 8
+          },
+          {
+            "count": "S2",
+            "min": 6,
+            "max": 6
+          }
+        ]
+      }
+    },
+    {
+      "from": "S0",
+      "to": "S1"
+    },
+    {
+      "from": [
+        "S0",
+        "S1"
+      ],
+      "to": "S2"
+    },
+    {
+      "from": [
+        "S0",
+        "S1"
+      ],
+      "to": "S1",
+      "when": {
+        "count": "S2",
+        "min": 6,
+        "max": 8
+      }
+    },
+    {
+      "from": [
+        "S0",
+        "S2"
+      ],
+      "to": "S0",
+      "when": {
+        "all": [
+          {
+            "count": "S0",
+            "min": 2,
+            "max": 3
+          }
+        ]
+      }
+    },
+    {
+      "from": [
+        "S2",
+        "S0",
+        "S1"
+      ],
+      "to": "S2",
+      "when": {
+        "count": "S2",
+        "min": 8,
+        "max": 8
+      }
+    }
+  ],
+  "description": "Random rule of the D3 dataset (make_random_rules.py, seed 2026, number 463)."
+}
