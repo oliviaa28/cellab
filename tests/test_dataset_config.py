@@ -306,7 +306,7 @@ def test_describe_counts_the_examples():
 
 
 def test_the_command_shows_the_small_configuration(capsys):
-    assert make_dataset.main(["datasets/configs/small.json"]) == 0
+    assert make_dataset.main(["datasets/configs/small.json", "--check"]) == 0
     assert "random rules: 20" in capsys.readouterr().out
 
 
@@ -314,4 +314,4 @@ def test_the_command_stops_on_a_wrong_configuration(capsys):
     assert make_dataset.main(["datasets/configs/missing.json"]) == 1
     out = capsys.readouterr().out
     assert "does not exist" in out
-    assert "The configuration has errors." in out
+    assert "Nothing was generated." in out
