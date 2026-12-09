@@ -90,7 +90,8 @@ def test_no_repeat_within_the_limit():
     state = create_initial_state(automaton, experiment, np.random.default_rng(0))
     label = label_behaviour(automaton, state, np.random.default_rng(0), 10)
     assert label["behaviour"] == "no_repeat"
-    assert label["start"] is None and label["length"] is None
+    assert label["start"] is None
+    assert label["length"] is None
     assert find_cycle(automaton, state, np.random.default_rng(0), 10)["cycle"] is False
 
 
@@ -192,15 +193,19 @@ def test_the_initial_state_is_not_changed():
 def test_a_random_automaton_is_refused():
     raw_aut, _ = read_json("automata/forest_fire_stochastic.json")
     automaton = _in_common_world(raw_aut, "automata/forest_fire_stochastic.json")
+    state = _random_state(automaton, 0)
+    rng = np.random.default_rng(0)
     with pytest.raises(ValueError, match="random rules"):
-        label_behaviour(automaton, _random_state(automaton, 0), np.random.default_rng(0), LIMIT)
+        label_behaviour(automaton, state, rng, LIMIT)
 
 
 @pytest.mark.parametrize("limit", [0, -3, 2.5])
 def test_the_limit_must_be_a_positive_integer(limit):
     automaton = _in_common_world(NOTHING_CHANGES)
+    state = _random_state(automaton, 0)
+    rng = np.random.default_rng(0)
     with pytest.raises(ValueError, match="limit"):
-        label_behaviour(automaton, _random_state(automaton, 0), np.random.default_rng(0), limit)
+        label_behaviour(automaton, state, rng, limit)
 
 
 def test_state_at_follows_the_cycle():
