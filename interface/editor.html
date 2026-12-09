@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CelLab · Editor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<style>
+  .layout { grid-template-columns: 250px minmax(0,1fr) 360px; }
+  /* file list */
+  .files h2 { margin-bottom: 12px; }
+  .group { font-size: 12px; color: var(--ink-3); margin: 14px 0 6px; }
+  .flist { display: flex; flex-direction: column; gap: 2px; }
+  .flist button { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; text-align: left; border: 0; background: none; padding: 6px 9px; border-radius: 6px; cursor: pointer; color: var(--ink-2); }
+  .flist button:hover { background: var(--line); color: var(--ink); }
+  .flist button[aria-current="true"] { background: var(--line-2); color: var(--ink); }
+  .flist .nm { font-weight: 600; font-size: 13px; }
+  .flist .p { font-size: 11.5px; color: var(--ink-3); grid-column: 1; }
+  .flist .mark { grid-row: 1 / 3; grid-column: 2; font-size: 11px; color: var(--accent); }
+
+  /* the sheet: the file sits on paper, like a page on the desk */
+  .desk { padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; min-width: 0; overflow-y: auto; }
+  .head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .head h1 { font: 34px/1 var(--serif); margin: 0; }
+  .head .path { color: var(--ink-3); font-size: 13px; }
+  .status { margin-left: auto; font-size: 13px; font-weight: 600; }
+  .sheet { position: relative; display: grid; grid-template-columns: 46px minmax(0,1fr); background: var(--paper); color: var(--paper-ink); border-radius: 3px; box-shadow: 0 30px 60px -24px rgba(0,0,0,.7); min-height: 420px; flex: 1; overflow: hidden; }
+  .gutter { font: 13px/1.6 var(--mono); color: #9a9ca5; text-align: right; padding: 14px 10px 14px 0; background: #E8E5DE; user-select: none; overflow: hidden; white-space: pre; }
+  .gutter b { color: #c0392b; font-weight: 700; }
+  .gutter i { color: #b7791f; font-style: normal; font-weight: 700; }
+  textarea { font: 13px/1.6 var(--mono); color: var(--paper-ink); background: transparent; border: 0; resize: none; padding: 14px 14px; outline: none; white-space: pre; overflow: auto; tab-size: 2; min-height: 420px; }
+  textarea:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .bar .go { padding: 9px 14px; }
+  .bar .go[disabled] { opacity: .4; cursor: not-allowed; }
+  .bar .note { font-size: 12.5px; color: var(--ink-3); margin-left: 6px; }
+
+  /* problems */
+  .problems { display: flex; flex-direction: column; gap: 6px; }
+  .problems h2 { margin-bottom: 4px; }
+  #problems { display: flex; flex-direction: column; gap: 6px; }
+  .pr { display: grid; grid-template-columns: 62px 1fr; gap: 10px; text-align: left; border: 0; border-radius: 7px; padding: 8px 10px; background: rgba(0,0,0,.22); cursor: pointer; }
+  .pr:hover { background: rgba(0,0,0,.34); }
+  .pr .lv { font-size: 12px; font-weight: 700; }
+  .pr.error .lv { color: var(--error); }
+  .pr.warning .lv { color: var(--warn); }
+  .pr .msg { font-size: 13px; }
+  .pr .where { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+  .allgood { font-size: 13px; color: var(--ok); }
+
+  /* reading of the file in plain words */
+  .reading { display: flex; flex-direction: column; gap: 16px; }
+  .reading h3 { font: 20px/1 var(--serif); margin: 0 0 8px; }
+  .stlist { display: flex; flex-wrap: wrap; gap: 6px; }
+  .stc { display: flex; align-items: center; gap: 7px; background: rgba(0,0,0,.22); padding: 5px 9px 5px 5px; border-radius: 6px; font-size: 12.5px; }
+  .stc i { width: 20px; height: 20px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+  .stc code { font: 11.5px var(--mono); color: var(--ink-3); }
+  ol.rules { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--ink-2); }
+  ol.rules li::marker { color: var(--ink-3); font-size: 12px; }
+  ol.rules b { color: var(--ink); font-weight: 600; }
+  .chip { display: inline-block; width: 10px; height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,.25); margin-right: 4px; vertical-align: baseline; }
+  .params { font-size: 13px; color: var(--ink-2); }
+  .params b { color: var(--ink); }
+  .credit { font-size: 12.5px; color: var(--ink-3); }
+  .credit i { font-family: var(--serif); font-size: 15px; color: var(--ink-2); }
+  .credit a { color: var(--ink-2); }
+  @media (max-width: 1100px) { .sheet { min-height: 360px; } }
+  @media (max-width: 1100px) { .layout { grid-template-columns: minmax(0,1fr); } .desk { order: -1; padding: 18px 14px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side left files" aria-label="Fișiere">
+    <h2>Automatele</h2>
+    <div id="files"></div>
+  </aside>
+
+  <main class="desk">
+    <div class="head">
+      <h1 id="title"></h1>
+      <span class="path" id="path"></span>
+      <span class="status" id="status" aria-live="polite"></span>
+    </div>
+    <div class="sheet">
+      <div class="gutter" id="gutter" aria-hidden="true"></div>
+      <textarea id="code" spellcheck="false" aria-label="Conținutul fișierului JSON" autocomplete="off"></textarea>
+    </div>
+    <div class="bar">
+      <button class="go" id="save">Salvează modificările</button>
+      <button class="pbtn" id="run">Deschide în simulare</button>
+      <button class="pbtn" id="revert">Înapoi la fișierul original</button>
+      <span class="note" id="note"></span>
+    </div>
+    <section class="problems" aria-labelledby="probTitle">
+      <h2 class="h2" id="probTitle">Ce a găsit validatorul</h2>
+      <div id="problems"></div>
+    </section>
+  </main>
+
+  <aside class="side right reading" aria-label="Cum citește programul fișierul">
+    <h2>Cum îl citește programul</h2>
+    <div><h3>Stări</h3><div class="stlist" id="states"></div></div>
+    <div><h3>Reguli, în ordinea în care se încearcă</h3><ol class="rules" id="rules"></ol></div>
+    <div><h3>Parametri</h3><div class="params" id="params"></div></div>
+    <p class="credit" id="credit"></p>
+  </aside>
+</div>
+
+<script src="data/palettes.js"></script>
+<script src="data/files.js"></script>
+<script src="app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+CL.topBar("Editor");
+
+let path = CL.current(), saved = "", lineOf = {};
+
+/* ---------- a small JSON reader that remembers the line of every value ---------- */
+function parseWithLines(text) {
+  let i = 0, line = 1;
+  const lines = {};
+  const fail = msg => { const e = new Error(msg); e.line = line; throw e; };
+  const ws = () => { while (i < text.length && /\s/.test(text[i])) { if (text[i] === "\n") line++; i++; } };
+  const ptr = p => "/" + p.join("/");
+  const value = p => {
+    ws(); lines[ptr(p)] = line;
+    const c = text[i];
+    if (c === "{") {
+      i++; const o = {}; ws();
+      if (text[i] === "}") { i++; return o; }
+      for (;;) {
+        ws(); if (text[i] !== '"') fail("Aici trebuia să fie numele unei chei, între ghilimele.");
+        const k = str(); ws();
+        if (text[i] !== ":") fail(`După cheia „${k}” lipsesc cele două puncte.`);
+        i++; o[k] = value(p.concat(k)); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i] === "}") { i++; return o; }
+        fail("Lipsește o virgulă sau acolada de închidere }.");
+      }
+    }
+    if (c === "[") {
+      i++; const a = []; ws();
+      if (text[i] === "]") { i++; return a; }
+      for (;;) {
+        a.push(value(p.concat(a.length))); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i] === "]") { i++; return a; }
+        fail("Lipsește o virgulă sau paranteza de închidere ].");
+      }
+    }
+    if (c === '"') return str();
+    const m = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+    if (!m) fail(i >= text.length ? "Fișierul se termină prea devreme." : `Nu înțeleg ce începe cu „${text.slice(i, i + 12).split("\n")[0]}”.`);
+    i += m[0].length;
+    return JSON.parse(m[0]);
+  };
+  const str = () => {
+    let j = i + 1;
+    while (j < text.length && text[j] !== '"') { if (text[j] === "\\") j++; if (text[j] === "\n") fail("Ghilimelele nu sunt închise pe acest rând."); j++; }
+    if (j >= text.length) fail("Ghilimelele nu sunt închise.");
+    const s = JSON.parse(text.slice(i, j + 1)); i = j + 1; return s;
+  };
+  const v = value([]); ws();
+  if (i < text.length) fail("După sfârșitul obiectului mai urmează text.");
+  return { value: v, lines };
+}
+
+/* ---------- the checks, with the same codes as cellab/validator.py ---------- */
+function validate(a) {
+  const out = [], add = (level, code, where, message) => out.push({ level, code, where: "/" + where.join("/"), message });
+  const need = (obj, key, where, type) => {
+    if (obj[key] === undefined) { add("error", "SCHEMA", where, `Lipsește câmpul obligatoriu „${key}”.`); return false; }
+    if (type === "array" && !Array.isArray(obj[key])) { add("error", "SCHEMA", where.concat(key), `„${key}” trebuie să fie o listă.`); return false; }
+    if (type === "string" && typeof obj[key] !== "string") { add("error", "SCHEMA", where.concat(key), `„${key}” trebuie să fie text.`); return false; }
+    return true;
+  };
+  if (typeof a !== "object" || Array.isArray(a) || !a) { add("error", "SCHEMA", [], "Fișierul trebuie să fie un obiect { ... }."); return out; }
+  if (need(a, "format_version", [], "string") && a.format_version !== "2.0") add("error", "SCHEMA", ["format_version"], `Versiunea trebuie să fie „2.0”, nu „${a.format_version}”.`);
+  if (need(a, "kind", [], "string") && !["cells", "agents"].includes(a.kind)) add("error", "SCHEMA", ["kind"], `„kind” poate fi „cells” sau „agents”, nu „${a.kind}”.`);
+  need(a, "name", [], "string");
+  const okStates = need(a, "states", [], "array"), okRules = need(a, "rules", [], "array");
+  if (!need(a, "neighborhood", [])) {} else if (!["moore", "von_neumann", "1d"].includes(a.neighborhood.type)) add("error", "SCHEMA", ["neighborhood", "type"], `Vecinătatea „${a.neighborhood.type}” nu există. Se poate „moore”, „von_neumann” sau „1d”.`);
+  if (!okStates) return out;
+  if (!a.states.length) add("error", "SCHEMA", ["states"], "Automatul are nevoie de cel puțin o stare.");
+  const names = [], syms = [];
+  a.states.forEach((s, k) => {
+    if (!s || typeof s !== "object") { add("error", "SCHEMA", ["states", k], "Fiecare stare e un obiect cu name, symbol și color."); return; }
+    ["name", "symbol", "color"].forEach(f => { if (typeof s[f] !== "string") add("error", "SCHEMA", ["states", k], `Starea ${k} nu are „${f}”.`); });
+    if (typeof s.color === "string" && !/^#[0-9A-Fa-f]{6}$/.test(s.color)) add("error", "SCHEMA", ["states", k, "color"], `Culoarea „${s.color}” trebuie scrisă ca #RRGGBB.`);
+    if (names.includes(s.name)) add("error", "DUPLICATE_NAME", ["states", k, "name"], `Numele de stare „${s.name}” apare de două ori.`);
+    if (typeof s.symbol === "string") {
+      if (s.symbol.length !== 1) add("error", "BAD_SYMBOL", ["states", k, "symbol"], `Simbolul „${s.symbol}” al stării „${s.name}” trebuie să fie un singur caracter.`);
+      else if (syms.includes(s.symbol)) add("error", "DUPLICATE_SYMBOL", ["states", k, "symbol"], `Simbolul „${s.symbol}” e folosit de mai multe stări.`);
+    }
+    names.push(s.name); syms.push(s.symbol);
+  });
+  const params = a.parameters || {}, usedS = new Set(), usedP = new Set();
+  const list = n => names.length ? ` Stările definite: ${names.join(", ")}.` : "";
+  const st = (n, where) => { if (n === "*") return; usedS.add(n); if (!names.includes(n)) add("error", "UNKNOWN_STATE", where, `Starea „${n}” nu e definită.${list()}`); };
+  const pv = (v, where) => { if (typeof v !== "string") return; usedP.add(v); if (!(v in params)) add("error", "UNKNOWN_PARAMETER", where, `Parametrul „${v}” nu e definit.${Object.keys(params).length ? " Parametrii definiți: " + Object.keys(params).join(", ") + "." : ""}`); };
+  const cond = (c, where) => {
+    if (!c || typeof c !== "object") return;
+    ["all", "any"].forEach(k => (c[k] || []).forEach((x, j) => cond(x, where.concat(k, j))));
+    if (c.not) cond(c.not, where.concat("not"));
+    if (c.count !== undefined) {
+      [].concat(c.count).forEach((n, j) => st(n, Array.isArray(c.count) ? where.concat("count", j) : where.concat("count")));
+      ["min", "max"].forEach(k => pv(c[k], where.concat(k)));
+      const lim = a.neighborhood && a.neighborhood.type === "von_neumann" ? 4 : 8;
+      ["min", "max"].forEach(k => { const v = typeof c[k] === "string" ? params[c[k]] : c[k]; if (typeof v === "number" && v > lim) add("warning", "IMPOSSIBLE_COUNT", where.concat(k), `O celulă are cel mult ${lim} vecini, deci ${k} = ${v} nu se poate atinge.`); });
+    }
+    if (c.expr) (c.expr.match(/count\((\w+)\)/g) || []).forEach(m => st(m.slice(6, -1), where.concat("expr")));
+  };
+  if (okRules) a.rules.forEach((r, k) => {
+    const w = ["rules", k];
+    if (!r || typeof r !== "object") return;
+    if (r.from === undefined) add("error", "SCHEMA", w, "Regula nu spune din ce stare pornește („from”).");
+    else [].concat(r.from).forEach((n, j) => st(n, Array.isArray(r.from) ? w.concat("from", j) : w.concat("from")));
+    if (r.to !== undefined) st(r.to, w.concat("to"));
+    if (r.to === undefined && !Object.keys(r.set || {}).length) add("error", "EMPTY_RULE", w, "Regula nu are nici „to”, nici „set”, deci nu schimbă nimic.");
+    pv(r.probability, w.concat("probability"));
+    if (r.when) cond(r.when, w.concat("when"));
+    const p = typeof r.probability === "string" ? params[r.probability] : r.probability;
+    if (p === 0) add("warning", "UNREACHABLE_RULE", w, "Regula are probabilitatea 0, deci nu se aplică niciodată.");
+    for (let e = 0; e < k; e++) {
+      const E = a.rules[e]; if (!E || E.when || (E.probability !== undefined && (typeof E.probability === "string" ? params[E.probability] : E.probability) !== 1)) continue;
+      const ef = [].concat(E.from), rf = [].concat(r.from);
+      if (ef.includes("*") || rf.every(x => ef.includes(x))) { add("warning", "UNREACHABLE_RULE", w, `Regula ${e} se aplică mereu prima pe aceleași stări, deci aceasta nu ajunge niciodată să se aplice.`); break; }
+    }
+  });
+  if (a.kind === "agents") (a.agent_types || []).forEach(t => (t.can_enter || []).forEach(n => usedS.add(n)));
+  if (a.kind === "agents") JSON.stringify(a.agent_rules || []).replace(/"(?:cell|set_cell)":"(\w+)"/g, (_, n) => usedS.add(n));
+  if (a.kind === "cells") names.forEach((n, k) => { if (!usedS.has(n)) add("warning", "UNUSED_STATE", ["states", k], `Starea „${n}” nu apare în nicio regulă.`); });
+  Object.keys(params).forEach(n => { if (!usedP.has(n) && a.kind === "cells") add("warning", "UNUSED_PARAMETER", ["parameters", n], `Parametrul „${n}” nu e folosit de nicio regulă.`); });
+  return out;
+}
+
+/* ---------- rules read aloud ---------- */
+function sentence(r, a, colorOf) {
+  const nm = n => n === "*" ? "orice celulă" : `<span class="chip" style="background:${colorOf(n)}"></span><b>${CL.esc(n)}</b>`;
+  const val = v => typeof v === "string" ? `<b>${CL.esc(v)}</b>` : v;
+  const cond = c => {
+    if (!c) return "";
+    if (c.all) return c.all.map(cond).join(" și ");
+    if (c.any) return "(" + c.any.map(cond).join(" sau ") + ")";
+    if (c.not) return "nu " + cond(c.not);
+    if (c.count !== undefined) {
+      const who = [].concat(c.count).map(nm).join(" + ");
+      if (c.min !== undefined && c.max !== undefined) return c.min === c.max ? `are exact ${val(c.min)} vecini ${who}` : `are între ${val(c.min)} și ${val(c.max)} vecini ${who}`;
+      if (c.min !== undefined) return `are cel puțin ${val(c.min)} ${c.min === 1 ? "vecin" : "vecini"} ${who}`;
+      if (c.max !== undefined) return `are cel mult ${val(c.max)} vecini ${who}`;
+      if (c.in) return `are ${c.in.map(val).join(", ")} vecini ${who}`;
+    }
+    if (c.expr) return `<code>${CL.esc(c.expr)}</code>`;
+    return "<i>o condiție mai complicată</i>";
+  };
+  const from = [].concat(r.from).map(nm).join(" sau ");
+  const to = r.to !== undefined ? `devine ${nm(r.to)}` : `își schimbă ${Object.keys(r.set || {}).map(v => `<b>${CL.esc(v)}</b>`).join(", ")}`;
+  const when = r.when ? ` dacă ${cond(r.when)}` : "";
+  const prob = r.probability !== undefined ? `, cu probabilitatea ${val(r.probability)}` : "";
+  return `${from} ${to}${when}${prob}.`;
+}
+
+/* ---------- page ---------- */
+function renderFiles() {
+  const all = CL.automata(), box = $("files"); box.innerHTML = "";
+  [["cells", "Cu celule"], ["agents", "Cu agenți"], [null, "Nu se pot citi"]].forEach(([kind, label]) => {
+    const items = all.filter(a => kind ? a.data && a.data.kind === kind : !a.data);
+    if (!items.length) return;
+    box.insertAdjacentHTML("beforeend", `<div class="group">${label}</div>`);
+    const l = document.createElement("div"); l.className = "flist";
+    items.forEach(a => {
+      const b = document.createElement("button"); b.setAttribute("aria-current", a.path === path);
+      b.innerHTML = `<span class="nm">${CL.esc(a.data ? a.data.name : a.path.split("/").pop())}</span><span class="p">${a.path.replace("automata/", "")}</span>${a.edited ? '<span class="mark">modificat</span>' : ""}`;
+      b.onclick = () => { if (dirty() && !confirm("Ai modificări nesalvate. Le pierzi?")) return; open(a.path); };
+      l.append(b);
+    });
+    box.append(l);
+  });
+}
+const dirty = () => $("code").value !== saved;
+function open(p) {
+  path = p; CL.setCurrent(p);
+  const a = CL.automata().find(x => x.path === p) || CL.automata()[0];
+  path = a.path; saved = a.text; $("code").value = a.text;
+  $("path").textContent = a.path + (a.edited ? ", cu modificări păstrate în browser" : "");
+  $("revert").hidden = !a.edited;
+  renderFiles(); check();
+}
+let lastIssues = [];
+function check() {
+  const text = $("code").value;
+  let issues = [], data = null;
+  try { const r = parseWithLines(text); data = r.value; lineOf = r.lines; issues = validate(data); }
+  catch (e) { issues = [{ level: "error", code: "JSON", where: "", message: e.message, line: e.line }]; lineOf = {}; }
+  issues.forEach(x => { if (!x.line) { let w = x.where; while (w && lineOf[w] === undefined) w = w.slice(0, w.lastIndexOf("/")); x.line = lineOf[w || "/"] || 1; } });
+  issues.sort((p, q) => (p.level === q.level ? 0 : p.level === "error" ? -1 : 1) || p.line - q.line);
+  lastIssues = issues;
+  const errs = issues.filter(x => x.level === "error").length, warns = issues.length - errs;
+  $("title").textContent = data && data.name ? data.name : "Fișier fără nume";
+  $("status").innerHTML = errs ? `<span class="bad">${errs} ${errs === 1 ? "eroare" : "erori"}</span>` : `<span class="ok">valid</span>${warns ? `<span style="color:var(--warn)">, ${warns} ${warns === 1 ? "avertisment" : "avertismente"}</span>` : ""}`;
+  $("topFile").innerHTML = `<span>${path}</span>${errs ? '<span class="bad">invalid</span>' : '<span class="ok">valid</span>'}`;
+  $("save").disabled = !!errs || !dirty();
+  const why = data && !errs ? CL.compile(data).why : "";
+  $("run").disabled = !!errs || !!why; $("run").title = why || "";
+  $("note").textContent = errs ? "Repară erorile ca să poți salva." : dirty() ? "Modificări nesalvate." : why || "";
+  renderProblems(issues); gutter(issues);
+  if (data && !errs) renderReading(data);
+  else { $("states").innerHTML = ""; $("rules").innerHTML = '<li>Programul nu poate citi fișierul până nu repari erorile.</li>'; $("params").textContent = ""; $("credit").textContent = ""; }
+}
+function renderProblems(issues) {
+  const box = $("problems");
+  if (!issues.length) { box.innerHTML = '<p class="allgood">Nicio problemă. Fișierul trece de schemă și de verificările de sens.</p>'; return; }
+  box.innerHTML = "";
+  issues.forEach(x => {
+    const b = document.createElement("button"); b.className = "pr " + x.level;
+    b.innerHTML = `<span class="lv">${x.level === "error" ? "Eroare" : "Atenție"}</span><span><div class="msg">${CL.esc(x.message)}</div><div class="where">rândul ${x.line}${x.where ? ", " + CL.esc(x.where) : ""}, ${x.code}</div></span>`;
+    b.onclick = () => goLine(x.line);
+    box.append(b);
+  });
+}
+function gutter(issues) {
+  const n = $("code").value.split("\n").length, bad = {}, warn = {};
+  issues.forEach(x => (x.level === "error" ? bad : warn)[x.line] = true);
+  let s = ""; for (let k = 1; k <= n; k++) s += (bad[k] ? `<b>${k}</b>` : warn[k] ? `<i>${k}</i>` : k) + "\n";
+  $("gutter").innerHTML = s; $("gutter").scrollTop = $("code").scrollTop;
+}
+function goLine(line) {
+  const t = $("code"), lines = t.value.split("\n");
+  const start = lines.slice(0, line - 1).reduce((s, l) => s + l.length + 1, 0);
+  t.focus(); t.setSelectionRange(start, start + (lines[line - 1] || "").length);
+  t.scrollTop = Math.max(0, (line - 4) * parseFloat(getComputedStyle(t).lineHeight));
+}
+function renderReading(a) {
+  const choice = CL.choiceFor(a), colors = CL.colorsFor({ ...a, states: a.states }, choice);
+  CL.paintChrome(a, choice);
+  const colorOf = n => colors[a.states.findIndex(s => s.name === n)] || "#888";
+  $("states").innerHTML = a.states.map((s, k) => `<span class="stc"><i style="background:${colors[k]}"></i>${CL.esc(s.name)} <code>${CL.esc(s.symbol)}</code></span>`).join("");
+  const rules = a.kind === "agents" ? [] : a.rules;
+  $("rules").innerHTML = rules.length ? rules.map(r => `<li>${sentence(r, a, colorOf)}</li>`).join("") + "<li>Altfel, celula rămâne cum era.</li>"
+    : `<li>Automat cu agenți: ${(a.agent_types || []).map(t => `<b>${CL.esc(t.name)}</b>`).join(", ")}. Regulile lor se citesc în aplicația Python.</li>`;
+  const p = a.parameters || {};
+  $("params").innerHTML = Object.keys(p).length ? Object.entries(p).map(([k, v]) => `<b>${CL.esc(k)}</b> = ${v}`).join("<br>") : "Niciunul.";
+  $("credit").innerHTML = `${CL.credit(a, choice)}. Culorile se schimbă din <a href="index.html">Simulare</a>; în fișier rămân cele scrise mai sus.`;
+}
+
+$("code").addEventListener("input", () => check());
+$("code").addEventListener("scroll", () => $("gutter").scrollTop = $("code").scrollTop);
+$("code").addEventListener("keydown", e => {
+  if (e.key === "Tab") { e.preventDefault(); const t = e.target, s = t.selectionStart; t.setRangeText("  ", s, t.selectionEnd, "end"); check(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); if (!$("save").disabled) $("save").click(); }
+});
+$("save").onclick = () => { saved = $("code").value; CL.saveEdit(path, saved); open(path); CL.say("Modificările sunt salvate"); };
+$("revert").onclick = () => { CL.dropEdit(path); open(path); CL.say("Ai revenit la fișierul original"); };
+$("run").onclick = () => { if (dirty()) { CL.saveEdit(path, $("code").value); } CL.setCurrent(path); location.href = "index.html?automat=" + encodeURIComponent(path); };
+window.addEventListener("beforeunload", e => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
+
+const q = new URLSearchParams(location.search);
+open(q.get("fisier") || path);
+if (q.get("text")) { $("code").value = q.get("text"); check(); }
+</script>
+</body>
+</html>

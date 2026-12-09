@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CelLab · Întrebări</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<style>
+  .layout { grid-template-columns: 340px minmax(0,1fr); }
+  .start { display: flex; flex-direction: column; gap: 16px; }
+  .start .frame { align-self: center; }
+  .start canvas { width: 240px; height: auto; }
+  .facts { font-size: 12.5px; color: var(--ink-2); display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+  .facts dt { color: var(--ink-3); }
+  .facts dd { margin: 0; }
+
+  /* the questions: one sentence each, with the blanks filled in place */
+  .desk { padding: 26px 34px 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; max-width: 980px; }
+  .desk > h1 { font: 40px/1.05 var(--serif); margin: 0 0 4px; }
+  .desk > p { color: var(--ink-2); margin: 0 0 18px; max-width: 64ch; }
+  .q { border-top: 1px solid var(--line); padding: 18px 0; }
+  .q:last-child { border-bottom: 1px solid var(--line); }
+  .ask { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; font: 24px/1.3 var(--serif); }
+  .ask input[type=number] { width: 86px; font: 600 15px var(--sans); padding: 5px 8px; }
+  .ask select { width: auto; font: 600 15px var(--sans); padding: 5px 8px; }
+  .ask .go { font-size: 13.5px; padding: 8px 14px; margin-left: auto; }
+  .pattern { display: flex; gap: 14px; align-items: flex-start; margin-top: 10px; flex-wrap: wrap; }
+  .pattern textarea { font: 15px/1.35 var(--mono); width: 130px; height: 92px; background: rgba(0,0,0,.28); border: 1px solid var(--line-2); border-radius: 7px; padding: 7px 9px; resize: vertical; letter-spacing: .15em; }
+  .pattern .hint { max-width: 40ch; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; box-shadow: 0 0 0 1px rgba(255,255,255,.2); }
+  .legend code { font: 12px var(--mono); color: var(--ink); }
+
+  /* answer: a wall label next to the picture it talks about */
+  .answer { margin-top: 14px; display: none; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .answer.show { display: flex; }
+  .answer .label { max-width: 520px; }
+  .answer .label h3 { font-size: 24px; }
+  .answer .label .sure { margin-top: 8px; font-size: 12.5px; }
+  .answer .frame { padding: 8px; }
+  .answer canvas { width: 170px; height: auto; }
+  .big { font: 54px/1 var(--serif); color: var(--paper-ink); }
+  .cycle { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-end; }
+  .cycle figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .cycle canvas { width: 64px; height: auto; image-rendering: pixelated; outline: 1px solid var(--line); }
+  .cycle figcaption { font-size: 11px; color: var(--ink-3); }
+  .err { color: var(--error); font-size: 13px; margin-top: 8px; }
+  .limit { font-size: 12.5px; color: var(--ink-3); margin-top: 4px; }
+  .limit input { width: 90px; display: inline-block; margin: 0 4px; padding: 3px 6px; }
+  @media (max-width: 1100px) { .layout { grid-template-columns: minmax(0,1fr); } .desk { padding: 22px 18px 32px; } .desk > h1 { font-size: 32px; } .ask { font-size: 21px; } .ask .go { margin-left: 0; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side left start" aria-label="De unde pornim">
+    <h2>De unde pornim</h2>
+    <div class="field"><label for="exp">Experimentul</label><select id="exp"></select></div>
+    <div class="frame"><canvas id="startGrid" aria-label="Grila de la generația 0"></canvas></div>
+    <div class="label"><h3 id="expName"></h3><p id="expGrid"></p><p id="expCredit"></p></div>
+    <dl class="facts" id="facts"></dl>
+    <div class="legend" id="legend"></div>
+    <p class="limit">Caut cel mult <input type="number" id="limit" value="2000" min="10" max="20000" aria-label="Numărul maxim de generații verificate"> generații.</p>
+  </aside>
+
+  <main class="desk">
+    <h1>Ce vrei să afli despre simulare?</h1>
+    <p id="intro">Fiecare întrebare pornește de la generația 0 din stânga. Programul ține minte fiecare grilă pe care a văzut-o; când una se repetă, știe că a intrat într-un ciclu și poate sări peste generațiile care urmează.</p>
+
+    <section class="q" id="q1">
+      <div class="ask">Cum arată grila după <input type="number" id="n1" value="5" min="0" aria-label="Numărul de generații"> generații?<button class="go" data-q="1">Află</button></div>
+      <div class="answer" id="a1"></div>
+    </section>
+    <section class="q" id="q2">
+      <div class="ask">Când nu se mai schimbă nimic?<button class="go" data-q="2">Află</button></div>
+      <div class="answer" id="a2"></div>
+    </section>
+    <section class="q" id="q3">
+      <div class="ask">Apare vreodată modelul de mai jos?<button class="go" data-q="3">Află</button></div>
+      <div class="pattern">
+        <textarea id="pat" spellcheck="false" aria-label="Modelul căutat, scris cu simbolurile stărilor"></textarea>
+        <p class="hint">Scrie modelul cu simbolurile stărilor, câte un rând pe linie. Toate rândurile au aceeași lungime. Îl caut oriunde în grilă.</p>
+      </div>
+      <div class="answer" id="a3"></div>
+    </section>
+    <section class="q" id="q4">
+      <div class="ask">Câte celule <select id="s4" aria-label="Starea numărată"></select> sunt după <input type="number" id="n4" value="5" min="0" aria-label="Numărul de generații"> generații?<button class="go" data-q="4">Află</button></div>
+      <div class="answer" id="a4"></div>
+    </section>
+    <section class="q" id="q5">
+      <div class="ask">Intră simularea într-un ciclu?<button class="go" data-q="5">Află</button></div>
+      <div class="answer" id="a5"></div>
+    </section>
+  </main>
+</div>
+
+<script src="data/palettes.js"></script>
+<script src="data/files.js"></script>
+<script src="app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+CL.topBar("Întrebări");
+
+const autos = Object.fromEntries(CL.automata().filter(a => a.data).map(a => [a.path, a.data]));
+const exps = CL.experiments().filter(e => e.data && autos[e.data.automaton] && CL.compile(autos[e.data.automaton]).ok);
+$("exp").innerHTML = exps.map(e => `<option value="${e.path}">${CL.esc(e.path.replace("experiments/", "").replace(".json", "").replace(/_/g, " "))}</option>`).join("");
+
+let A, X, comp, colors, choice, start;
+
+function load(path) {
+  const e = exps.find(x => x.path === path) || exps.find(x => x.path === "experiments/forest_fire_statement.json") || exps[0];
+  $("exp").value = e.path; X = e.data; A = autos[X.automaton];
+  comp = CL.compile(A, X.parameters || {});
+  choice = CL.choiceFor(A); colors = CL.colorsFor(A, choice); CL.paintChrome(A, choice);
+  start = CL.initWorld(A, X, { comp });
+  $("topFile").innerHTML = `<span>${e.path}</span><span class="ok">valid</span>`;
+  draw($("startGrid"), start.grid, 240);
+  $("expName").textContent = A.name;
+  $("expGrid").textContent = `Generația 0, grilă ${start.rows} × ${start.cols}`;
+  $("expCredit").innerHTML = CL.credit(A, choice);
+  $("facts").innerHTML = `<dt>Automat</dt><dd>${X.automaton}</dd><dt>Margini</dt><dd>${start.boundary === "fixed" ? "fixe" : "se unesc"}</dd>` +
+    `<dt>Seed</dt><dd>${X.seed !== undefined ? X.seed : "fără"}</dd><dt>Reguli</dt><dd>${comp.deterministic ? "deterministe: același început dă mereu același rezultat" : "cu probabilități: răspunsurile despre cicluri sunt doar observate"}</dd>`;
+  $("legend").innerHTML = A.states.map((s, i) => `<span><i style="background:${colors[i]}"></i>${CL.esc(s.name)} <code>${CL.esc(s.symbol)}</code></span>`).join("");
+  $("s4").innerHTML = A.states.map(s => `<option>${CL.esc(s.name)}</option>`).join("");
+  $("s4").value = A.states[Math.min(1, A.states.length - 1)].name;
+  $("pat").value = defaultPattern();
+  document.querySelectorAll(".answer").forEach(a => { a.classList.remove("show"); a.innerHTML = ""; });
+}
+function defaultPattern() {
+  /* a 2x2 piece of the starting grid that is not all one state, so the demo has something to look for */
+  const sym = A.states.map(s => s.symbol), g = start.grid, c = start.cols;
+  const last = A.states.length > 1 ? sym[sym.length - 1] : sym[0];
+  return (last + last + "\n" + last + last);
+}
+function draw(canvas, grid, px, mark) {
+  const cell = Math.max(1, Math.floor(px / Math.max(start.rows, start.cols)));
+  CL.drawGrid(canvas, { rows: start.rows, cols: start.cols, grid }, colors, cell);
+  if (mark) {
+    const x = canvas.getContext("2d"); x.strokeStyle = "#ffffff"; x.lineWidth = Math.max(2, cell / 3);
+    x.strokeRect(mark.c * cell, mark.r * cell, mark.w * cell, mark.h * cell);
+  }
+}
+
+/* ---------- the same walk as cellab/questions.py ---------- */
+function fresh() { return { ...start, grid: start.grid.slice(), rand: CL.initWorld(A, X, { comp }).rand }; }
+const same = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+function walk(limit, stop) {
+  const w = fresh(), seen = new Map();
+  const remember = (g, gen) => { const k = CL.fingerprint(g); if (!seen.has(k)) seen.set(k, []); seen.get(k).push({ gen, grid: g.slice() }); };
+  const lookup = g => { const l = seen.get(CL.fingerprint(g)); return l ? (l.find(x => same(x.grid, g)) || null) : null; };
+  remember(w.grid, 0);
+  for (let s = 1; s <= limit; s++) {
+    CL.step(w, comp);
+    if (stop && stop(w.grid)) return { world: w, steps: s, stopped: true, repeat: null };
+    const before = lookup(w.grid);
+    if (before && comp.deterministic) return { world: w, steps: s, stopped: false, repeat: [before.gen, s] };
+    remember(w.grid, s);
+  }
+  return { world: w, steps: limit, stopped: false, repeat: null };
+}
+function stateAfter(n) {
+  if (n === 0) return { grid: start.grid.slice(), simulated: 0, shortcut: false };
+  const r = walk(n);
+  if (!r.repeat) return { grid: r.world.grid, simulated: r.steps, shortcut: false };
+  const [first, again] = r.repeat, rem = (n - again) % (again - first);
+  for (let i = 0; i < rem; i++) CL.step(r.world, comp);
+  return { grid: r.world.grid, simulated: r.steps + rem, shortcut: true, first, period: again - first };
+}
+function observedRepeat(limit) {
+  const w = fresh(), seen = new Map([[CL.fingerprint(w.grid), 0]]);
+  for (let s = 1; s <= limit; s++) { CL.step(w, comp); const k = CL.fingerprint(w.grid); if (seen.has(k)) return { start: seen.get(k), length: s - seen.get(k), steps: s }; seen.set(k, s); }
+  return null;
+}
+function findCycle(limit) {
+  if (!comp.deterministic) { const o = observedRepeat(limit); return o ? { cycle: true, ...o, certain: false } : { cycle: false, certain: false, steps: limit }; }
+  const r = walk(limit);
+  return r.repeat ? { cycle: true, start: r.repeat[0], length: r.repeat[1] - r.repeat[0], certain: true, steps: r.steps } : { cycle: false, certain: false, steps: limit };
+}
+function whereIs(p, g) {
+  const ph = p.length, pw = p[0].length;
+  for (let r = 0; r + ph <= start.rows; r++) for (let c = 0; c + pw <= start.cols; c++) {
+    let ok = true;
+    for (let y = 0; y < ph && ok; y++) for (let x = 0; x < pw; x++) if (g[(r + y) * start.cols + c + x] !== p[y][x]) { ok = false; break; }
+    if (ok) return { r, c, h: ph, w: pw };
+  }
+  return null;
+}
+
+/* ---------- answers ---------- */
+const sure = c => `<p class="sure">${c ? "Răspuns sigur: automatul e determinist." : "Răspuns observat: automatul folosește probabilități, deci altă rulare poate da altceva."}</p>`;
+const fmt = n => n.toLocaleString("ro-RO");
+function show(k, html, grid, mark) {
+  const a = $("a" + k); a.innerHTML = (grid ? '<div class="frame"><canvas></canvas></div>' : "") + html; a.classList.add("show");
+  if (grid) draw(a.querySelector("canvas"), grid, 170, mark);
+}
+function fail(k, msg) { const a = $("a" + k); a.innerHTML = `<p class="err">${CL.esc(msg)}</p>`; a.classList.add("show"); }
+const limit = () => Math.max(10, Math.min(20000, +$("limit").value || 2000));
+const number = id => { const v = +$(id).value; return Number.isInteger(v) && v >= 0 ? v : null; };
+
+const answer = {
+  1() {
+    const n = number("n1"); if (n === null) return fail(1, "Numărul de generații trebuie să fie un întreg, 0 sau mai mare.");
+    if (n > 200000) return fail(1, "Alege cel mult 200.000 de generații.");
+    const r = stateAfter(n);
+    const how = r.shortcut ? `Am calculat ${fmt(r.simulated)} generații. ${r.period === 1 ? `De la generația ${r.first} grila nu se mai schimbă` : `De la generația ${r.first} grila se repetă la fiecare ${r.period} generații`}, așa că restul le-am sărit.` : `Am calculat toate cele ${fmt(r.simulated)} generații.`;
+    show(1, `<div class="label"><h3>Generația ${fmt(n)}</h3><p>${how}</p>${sure(comp.deterministic)}</div>`, r.grid);
+  },
+  2() {
+    const L = limit();
+    if (comp.deterministic) {
+      const c = findCycle(L);
+      if (!c.cycle) return show(2, `<div class="label"><h3>Încă se schimbă</h3><p>În ${fmt(L)} generații nu s-a repetat nicio grilă. Mărește limita din stânga ca să caut mai departe.</p></div>`);
+      if (c.length === 1) { const g = stateAfter(c.start).grid; return show(2, `<div class="label"><h3>La generația ${fmt(c.start)}</h3><p>De aici încolo grila rămâne exact așa.</p>${sure(true)}</div>`, g); }
+      return show(2, `<div class="label"><h3>Niciodată</h3><p>Nu se oprește: de la generația ${fmt(c.start)} intră într-un ciclu de ${c.length} generații care se repetă la nesfârșit.</p>${sure(true)}</div>`);
+    }
+    const w = fresh(); let prev = CL.fingerprint(w.grid);
+    for (let s = 1; s <= L; s++) { CL.step(w, comp); const k = CL.fingerprint(w.grid); if (k === prev) return show(2, `<div class="label"><h3>La generația ${fmt(s - 1)}</h3><p>Două generații la rând au ieșit la fel.</p>${sure(false)}</div>`, w.grid); prev = k; }
+    show(2, `<div class="label"><h3>Încă se schimbă</h3><p>S-a schimbat în fiecare din cele ${fmt(L)} generații.</p>${sure(false)}</div>`);
+  },
+  3() {
+    const sym = Object.fromEntries(A.states.map((s, i) => [s.symbol, i]));
+    const rows = $("pat").value.split("\n").map(r => r.replace(/\r/g, "")).filter(r => r.length);
+    if (!rows.length) return fail(3, "Scrie un model de căutat.");
+    if (new Set(rows.map(r => r.length)).size > 1) return fail(3, "Toate rândurile modelului trebuie să aibă aceeași lungime.");
+    const bad = [...rows.join("")].find(ch => sym[ch] === undefined);
+    if (bad !== undefined) return fail(3, `Simbolul „${bad}” nu e definit. Simbolurile acestui automat: ${A.states.map(s => s.symbol).join(" ")}.`);
+    if (rows.length > start.rows || rows[0].length > start.cols) return fail(3, `Modelul e mai mare decât grila (${start.rows} × ${start.cols}).`);
+    const p = rows.map(r => [...r].map(ch => sym[ch]));
+    let pos = whereIs(p, start.grid);
+    if (pos) return show(3, `<div class="label"><h3>Da, chiar de la început</h3><p>Apare la generația 0, cu colțul din stânga-sus în rândul ${pos.r}, coloana ${pos.c}.</p></div>`, start.grid, pos);
+    const r = walk(limit(), g => !!whereIs(p, g));
+    if (r.stopped) { pos = whereIs(p, r.world.grid); return show(3, `<div class="label"><h3>Da, la generația ${fmt(r.steps)}</h3><p>Colțul din stânga-sus e în rândul ${pos.r}, coloana ${pos.c}.</p>${sure(comp.deterministic)}</div>`, r.world.grid, pos); }
+    if (r.repeat) return show(3, `<div class="label"><h3>Niciodată</h3><p>Automatul a intrat într-un ciclu la generația ${fmt(r.repeat[0])}, deci am văzut deja toate grilele care pot urma. Modelul nu e în niciuna.</p>${sure(true)}</div>`);
+    show(3, `<div class="label"><h3>Nu, în ${fmt(limit())} generații</h3><p>N-a apărut până acum. Mărește limita din stânga ca să caut mai departe.</p></div>`);
+  },
+  4() {
+    const n = number("n4"); if (n === null) return fail(4, "Numărul de generații trebuie să fie un întreg, 0 sau mai mare.");
+    if (n > 200000) return fail(4, "Alege cel mult 200.000 de generații.");
+    const name = $("s4").value, code = A.states.findIndex(s => s.name === name), r = stateAfter(n);
+    const count = r.grid.reduce((s, v) => s + (v === code), 0), total = r.grid.length;
+    show(4, `<div class="label"><div class="big">${fmt(count)}</div><p>celule <b>${CL.esc(name)}</b> din ${fmt(total)} (${(count / total * 100).toFixed(1).replace(".", ",")}%) la generația ${fmt(n)}.</p>${sure(comp.deterministic)}</div>`, r.grid);
+  },
+  5() {
+    const c = findCycle(limit());
+    if (!c.cycle) return show(5, `<div class="label"><h3>Nu, în ${fmt(limit())} generații</h3><p>Nicio grilă nu s-a repetat. Mărește limita din stânga ca să caut mai departe.</p></div>`);
+    const w = fresh(); for (let i = 0; i < c.start; i++) CL.step(w, comp);
+    const frames = []; for (let i = 0; i < Math.min(c.length, 8); i++) { frames.push({ gen: c.start + i, grid: w.grid.slice() }); CL.step(w, comp); }
+    const what = c.length === 1 ? `De la generația ${fmt(c.start)} grila nu se mai schimbă. Asta e un ciclu de lungime 1.` : `De la generația ${fmt(c.start)} grila se repetă la fiecare ${c.length} generații.`;
+    const a = $("a5");
+    a.innerHTML = `<div class="label"><h3>Da</h3><p>${what}</p>${sure(c.certain)}</div><div class="cycle">${frames.map(() => "<figure><canvas></canvas><figcaption></figcaption></figure>").join("")}${c.length > 8 ? `<span class="limit">și încă ${c.length - 8}</span>` : ""}</div>`;
+    a.querySelectorAll("figure").forEach((f, i) => { draw(f.querySelector("canvas"), frames[i].grid, 64); f.querySelector("figcaption").textContent = frames[i].gen; });
+    a.classList.add("show");
+  }
+};
+
+document.querySelectorAll(".ask .go").forEach(b => b.onclick = () => {
+  b.disabled = true; const t = b.textContent; b.textContent = "Caut...";
+  setTimeout(() => { try { answer[b.dataset.q](); } finally { b.disabled = false; b.textContent = t; } }, 20);
+});
+$("exp").onchange = e => load(e.target.value);
+
+const q = new URLSearchParams(location.search);
+load(q.get("experiment"));
+(q.get("raspunde") || "").split(",").filter(Boolean).forEach(k => answer[k] && answer[k]());
+</script>
+</body>
+</html>

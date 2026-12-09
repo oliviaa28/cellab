@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CelLab · Simulare</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<style>
+  /* setup steps: a real sequence, hence the numbers */
+  .step { border-bottom: 1px solid var(--line); padding: 14px 0; }
+  .step:first-child { padding-top: 0; }
+  .step h2 { margin: 0 0 12px; display: flex; gap: 10px; align-items: baseline; }
+  .step h2 span { font: 600 12px/1 var(--sans); color: var(--ink-3); }
+  .prop { display: grid; grid-template-columns: 12px 1fr 40px; gap: 8px; align-items: center; font-size: 12.5px; margin-bottom: 6px; }
+  .prop i { width: 12px; height: 12px; border-radius: 3px; }
+  .prop output { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .prop label { display: flex; flex-direction: column; gap: 2px; }
+  #restart { width: 100%; margin-top: 16px; }
+
+  /* the wall */
+  .wall { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 26px 24px 16px; min-width: 0; overflow-y: auto; }
+  #world { width: clamp(240px, min(58vh, 46vw), 620px); height: auto; cursor: crosshair; }
+  .tip { position: absolute; pointer-events: none; background: var(--paper); color: var(--paper-ink); font-size: 12px; padding: 6px 8px; border-radius: 4px; white-space: nowrap; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .label { min-width: 300px; max-width: 480px; }
+  .transport { width: min(760px, 100%); display: flex; flex-direction: column; gap: 10px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ctl { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line-2); background: rgba(0,0,0,.25); display: grid; place-items: center; cursor: pointer; }
+  .ctl svg { width: 15px; height: 15px; fill: var(--ink); }
+  .ctl.play { width: 48px; height: 48px; background: var(--accent); border-color: transparent; }
+  .ctl.play svg { fill: var(--on-accent); width: 18px; height: 18px; }
+  .gen { margin-left: 10px; font: 30px/1 var(--serif); font-variant-numeric: tabular-nums; }
+  .gen small { font: 13px var(--sans); color: var(--ink-3); margin-left: 4px; }
+  .speed { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 12.5px; }
+  .speed input { width: 120px; }
+  .strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; min-height: 74px; }
+  .strip figure { margin: 0; flex: none; display: flex; flex-direction: column; gap: 3px; align-items: center; }
+  .strip canvas { width: 54px; height: 54px; border-radius: 2px; image-rendering: pixelated; outline: 1px solid var(--line); object-fit: contain; background: #0c0c0e; }
+  .strip figcaption { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .strip .empty { color: var(--ink-3); font-size: 12.5px; align-self: center; }
+
+  /* palette panel */
+  .source { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: center; }
+  .source img { width: 84px; height: 84px; object-fit: cover; border-radius: 3px; background: #0c0c0e; }
+  .source .t { font: italic 19px/1.1 var(--serif); }
+  .source .a { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+  .how { font-size: 12px; color: var(--ink-3); margin-top: 6px; }
+  .chips { display: flex; height: 26px; border-radius: 4px; overflow: hidden; }
+  .chips span { flex: 1; }
+  .pbtns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .states { display: flex; flex-direction: column; gap: 6px; }
+  .st { border-radius: 8px; background: rgba(0,0,0,.2); }
+  .st-row { display: grid; grid-template-columns: 30px 1fr auto 28px; align-items: center; gap: 10px; padding: 6px 8px; }
+  .sw { width: 30px; height: 30px; border-radius: 5px; border: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+  .sw[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--ink); }
+  .nm { font-weight: 600; font-size: 13px; }
+  .ct { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .lock { border: 0; background: none; cursor: pointer; padding: 4px; border-radius: 5px; color: var(--ink-3); }
+  .lock[aria-pressed="true"] { color: var(--accent); }
+  .lock svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+  /* the colour choice opens inside the row, under it: nothing floats over other rows */
+  .choose { display: none; padding: 2px 8px 22px; }
+  .st.open .choose { display: block; }
+  .choose .lbl { margin-bottom: 6px; }
+  .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .swatches button { aspect-ratio: 1; border: 0; border-radius: 5px; cursor: pointer; position: relative; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+  .swatches button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ink); }
+  .swatches button small { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); font-size: 9.5px; color: var(--ink-3); white-space: nowrap; }
+  .choose .from { font-size: 11.5px; color: var(--ink-3); margin: 22px 0 6px; }
+  .warn { font-size: 12.5px; color: var(--warn); background: rgba(243,194,122,.08); border: 1px solid rgba(243,194,122,.3); padding: 8px 10px; border-radius: 7px; display: none; }
+  .warn.show { display: block; }
+  .chart canvas { width: 100%; height: 92px; display: block; }
+  .save { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .saved { font-size: 12px; color: var(--ink-3); }
+  .linkbtn { border: 0; background: none; padding: 0; color: var(--ink-2); text-decoration: underline; cursor: pointer; font-size: 12px; align-self: flex-start; }
+  details summary { cursor: pointer; font-size: 12.5px; color: var(--ink-2); }
+  pre { font: 11.5px/1.5 var(--mono); background: rgba(0,0,0,.35); padding: 10px; border-radius: 6px; overflow: auto; color: var(--ink-2); margin: 8px 0 0; }
+
+  /* gallery */
+  dialog { border: 0; padding: 0; background: var(--paper); color: var(--paper-ink); border-radius: 6px; width: min(980px, 94vw); max-height: 88vh; }
+  dialog::backdrop { background: rgba(8,8,10,.66); }
+  .dlg-head { display: flex; align-items: baseline; justify-content: space-between; padding: 20px 24px 6px; }
+  .dlg-head h2 { font: 32px/1 var(--serif); margin: 0; }
+  .dlg-head button { border: 1px solid #c9cbd2; background: #fff; border-radius: 7px; padding: 6px 12px; cursor: pointer; font-weight: 600; }
+  .dlg-sub { padding: 0 24px 12px; color: #5d6170; font-size: 13px; margin: 0; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 18px; padding: 8px 24px 26px; overflow: auto; max-height: calc(88vh - 90px); }
+  .work { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: inherit; }
+  .work img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 3px; background: #ddd; }
+  .work .c { display: flex; height: 8px; border-radius: 2px; overflow: hidden; }
+  .work .c span { flex: 1; }
+  .work .t { font: italic 18px/1.1 var(--serif); }
+  .work .a { font-size: 12px; color: #5d6170; }
+  .work[aria-current="true"] img { outline: 3px solid var(--paper-ink); outline-offset: 3px; }
+  @media (max-width: 1100px) { .wall { order: -1; overflow: visible; } #world { width: min(92vw, 560px); } .speed { margin-left: 0; width: 100%; } .speed input { flex: 1; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side left" aria-label="Pregătirea simulării">
+    <section class="step">
+      <h2><span>1</span>Automatul</h2>
+      <div class="field"><label for="automaton">Ce simulăm</label><select id="automaton"></select></div>
+      <p class="hint" id="autDesc"></p>
+    </section>
+    <section class="step">
+      <h2><span>2</span>Lumea</h2>
+      <div class="row">
+        <div class="field"><label for="size">Rânduri și coloane</label><input id="size" type="number" min="5" max="120"></div>
+        <div class="field"><label for="seed">Seed</label><input id="seed" type="number"></div>
+      </div>
+      <span class="lbl">Marginile</span>
+      <div class="opts" id="boundary"><button data-v="toroidal">Se unesc</button><button data-v="fixed">Fixe</button></div>
+    </section>
+    <section class="step">
+      <h2><span>3</span>Starea inițială</h2>
+      <p class="hint" id="initDesc" style="margin-bottom:10px"></p>
+      <div id="props"></div>
+    </section>
+    <section class="step" style="border:0">
+      <h2><span>4</span>Parametrii</h2>
+      <div id="params"></div>
+    </section>
+    <button class="go" id="restart">Pornește de la zero</button>
+  </aside>
+
+  <main class="wall" id="wall">
+    <div class="frame"><canvas id="world" aria-label="Grila automatului"></canvas><div class="tip" id="tip"></div></div>
+    <div class="label" aria-live="polite">
+      <h1 id="labelTitle"></h1>
+      <p id="labelGen"></p>
+      <p id="labelCredit"></p>
+    </div>
+    <div class="transport">
+      <div class="controls">
+        <button class="ctl" id="reset" aria-label="Înapoi la generația 0"><svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM14 3v10L6 8z"/></svg></button>
+        <button class="ctl play" id="play" aria-label="Pornește"><svg viewBox="0 0 16 16" id="playIcon"><path d="M4 2.5l10 5.5-10 5.5z"/></svg></button>
+        <button class="ctl" id="step" aria-label="Un pas"><svg viewBox="0 0 16 16"><path d="M2 3v10l8-5zM11 3h2v10h-2z"/></svg></button>
+        <div class="gen" id="gen"></div>
+        <label class="speed">Viteză <input type="range" id="speed" min="1" max="30" value="12"> <span id="speedOut">12 pe secundă</span></label>
+      </div>
+      <div class="strip" id="strip"></div>
+    </div>
+  </main>
+
+  <aside class="side right" aria-label="Culori">
+    <h2>Culorile</h2>
+    <div class="source">
+      <img id="srcImg" alt="">
+      <div><div class="t" id="srcTitle"></div><div class="a" id="srcArtist"></div><div class="how" id="srcHow"></div></div>
+    </div>
+    <div class="chips" id="chips" aria-hidden="true"></div>
+    <div class="pbtns">
+      <button class="pbtn" id="openGallery">Alege o pictură</button>
+      <button class="pbtn" id="shuffle">Altă pictură, la întâmplare</button>
+      <button class="pbtn" id="fileColors">Culorile din fișier</button>
+    </div>
+    <div>
+      <div class="lbl" style="margin-bottom:6px">Apasă pe culoarea unei stări ca s-o schimbi. Lacătul o păstrează când schimbi pictura.</div>
+      <div class="states" id="states"></div>
+    </div>
+    <div class="warn" id="warn"></div>
+    <div class="chart"><div class="lbl" style="margin-bottom:4px">Câte celule are fiecare stare, generație cu generație</div><canvas id="chart" width="580" height="184"></canvas></div>
+    <div class="save">
+      <button class="go" id="save">Păstrează culorile pentru acest automat</button>
+      <div class="saved" id="savedNote"></div>
+      <button class="linkbtn" id="forget" hidden>Renunță la culorile păstrate</button>
+      <details><summary>Culorile păstrate, în format JSON</summary><pre id="json"></pre></details>
+    </div>
+  </aside>
+</div>
+
+<dialog id="gallery" aria-labelledby="galTitle">
+  <div class="dlg-head"><h2 id="galTitle">Din ce pictură iau culorile?</h2><button id="closeGallery">Închide</button></div>
+  <p class="dlg-sub">Stările primesc automat culorile cele mai diferite între ele din pictura aleasă. Stările cu lacăt își păstrează culoarea.</p>
+  <div class="gallery" id="galleryGrid"></div>
+</dialog>
+
+<script src="data/palettes.js"></script>
+<script src="data/files.js"></script>
+<script src="app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+CL.topBar("Simulare");
+
+/* ---------- which automata can run here ---------- */
+const all = CL.automata().filter(a => a.data);
+const runnable = all.filter(a => CL.compile(a.data).ok);
+const sel = $("automaton");
+sel.innerHTML = `<optgroup label="Rulează în pagină">${runnable.map(a => `<option value="${a.path}">${CL.esc(a.data.name)}</option>`).join("")}</optgroup>` +
+  `<optgroup label="Doar în aplicația Python">${all.filter(a => !runnable.includes(a)).map(a => `<option value="${a.path}" disabled>${CL.esc(a.data.name)}</option>`).join("")}</optgroup>`;
+
+let entry, A, exp, comp, world, choice, colors, gen = 0, history = [], frames = [], running = false, timer = null;
+let overrides = {}, proportions = null, boundary = "toroidal", openState = null;
+
+function load(path) {
+  entry = runnable.find(a => a.path === path) || runnable.find(a => a.path === "automata/forest_fire_stochastic.json") || runnable[0];
+  A = entry.data; CL.setCurrent(entry.path); sel.value = entry.path;
+  const e = CL.experimentFor(entry.path); exp = e && e.data;
+  $("topFile").innerHTML = `<span>${e ? e.path : entry.path}</span><span class="ok">valid</span>`;
+  $("autDesc").textContent = A.description || "";
+  overrides = { ...(exp && exp.parameters || {}) };
+  const w = exp && exp.world || { rows: 40, cols: 40, boundary: "toroidal" };
+  const init = exp && exp.initial_state && exp.initial_state.cells;
+  $("size").value = Math.max(w.rows, w.cols);
+  $("size").disabled = !!(init && init.mode === "manual");
+  $("seed").value = exp && exp.seed !== undefined ? exp.seed : 1;
+  boundary = w.boundary === "fixed" ? "fixed" : "toroidal"; showBoundary();
+  proportions = init && init.mode === "random" ? { ...init.proportions } : null;
+  renderInit(init, w); renderParams();
+  choice = CL.choiceFor(A); openState = null;
+  stop(); reset(); applyColors();
+}
+
+function renderInit(init, w) {
+  const d = $("initDesc"), box = $("props"); box.innerHTML = "";
+  if (!init) { d.textContent = "Experimentul nu are stare inițială; folosim stări aleatoare."; return; }
+  const names = { random: "Aleatoare, cu proporțiile de mai jos.", fill: `Toată grila în starea ${init.state}.`, pattern: `Un model pe fundal ${init.background}, pus în centru.`, manual: `Grilă desenată de mână, ${w.rows} × ${w.cols}. Mărimea nu se poate schimba.` };
+  d.textContent = names[init.mode] || init.mode;
+  if (!proportions) return;
+  Object.keys(proportions).forEach(n => {
+    const i = A.states.findIndex(s => s.name === n);
+    const r = document.createElement("div"); r.className = "prop";
+    r.innerHTML = `<i data-sw="${i}"></i><label>${CL.esc(n)}<input type="range" min="0" max="1" step="0.01" value="${proportions[n]}" aria-label="Proporția pentru ${CL.esc(n)}"></label><output>${Math.round(proportions[n] * 100)}%</output>`;
+    r.querySelector("input").oninput = e => { proportions[n] = +e.target.value; r.querySelector("output").textContent = Math.round(e.target.value * 100) + "%"; };
+    r.querySelector("input").onchange = () => { stop(); reset(); };
+    box.append(r);
+  });
+  box.insertAdjacentHTML("beforeend", '<p class="hint">Proporțiile se împart la suma lor, deci nu trebuie să dea exact 100%.</p>');
+}
+
+function renderParams() {
+  const box = $("params"); box.innerHTML = "";
+  const params = { ...(A.parameters || {}), ...overrides };
+  const keys = Object.keys(params);
+  if (!keys.length) { box.innerHTML = '<p class="hint">Automatul acesta nu are parametri. Regulile lui sunt fixe.</p>'; return; }
+  keys.forEach(k => {
+    const v = params[k], isProb = v > 0 && v < 1;
+    const max = isProb ? Math.min(1, Math.max(.05, v * 5)) : Math.max(8, v * 2);
+    const step = isProb ? (max <= .01 ? .0001 : .001) : 1;
+    const f = document.createElement("div"); f.className = "field";
+    f.innerHTML = `<label for="p_${k}">${CL.esc(k)}: <b id="o_${k}">${v}</b></label><input type="range" id="p_${k}" min="0" max="${max}" step="${step}" value="${v}">`;
+    f.querySelector("input").oninput = e => { overrides[k] = +e.target.value; $("o_" + k).textContent = e.target.value; comp = CL.compile(A, overrides); };
+    box.append(f);
+  });
+}
+
+/* ---------- simulation ---------- */
+function reset() {
+  comp = CL.compile(A, overrides);
+  world = CL.initWorld(A, exp, { size: +$("size").value, seed: +$("seed").value, boundary, proportions, comp });
+  gen = 0; history = [CL.counts(world, comp.k)]; frames = [];
+  draw(); drawChart(); renderStrip(); updateLabel(); renderCounts();
+}
+function tick() {
+  CL.step(world, comp); gen++;
+  history.push(CL.counts(world, comp.k));
+  if (gen % 10 === 0) { frames.push({ gen, grid: world.grid.slice() }); if (frames.length > 40) frames.shift(); renderStrip(); }
+  draw(); drawChart(); updateLabel(); renderCounts();
+}
+function cellSize() { return Math.max(2, Math.floor(600 / Math.max(world.rows, world.cols))); }
+function draw() { CL.drawGrid($("world"), world, colors || A.states.map(s => s.color), cellSize()); }
+function play() { running = true; $("play").setAttribute("aria-label", "Pune pauză"); $("playIcon").innerHTML = '<path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/>'; loop(); }
+function stop() { running = false; clearTimeout(timer); $("play").setAttribute("aria-label", "Pornește"); $("playIcon").innerHTML = '<path d="M4 2.5l10 5.5-10 5.5z"/>'; }
+function loop() { if (!running) return; tick(); timer = setTimeout(loop, 1000 / +$("speed").value); }
+
+function renderStrip() {
+  const strip = $("strip");
+  if (!frames.length) { strip.innerHTML = '<span class="empty">Generațiile păstrate (la fiecare 10 pași) apar aici după ce pornești simularea.</span>'; return; }
+  strip.innerHTML = "";
+  const rgbs = colors.map(CL.rgb);
+  frames.slice(-12).forEach(f => {
+    const fig = document.createElement("figure"), cv = document.createElement("canvas");
+    cv.width = world.cols; cv.height = world.rows;
+    const x = cv.getContext("2d"), img = x.createImageData(world.cols, world.rows);
+    f.grid.forEach((s, i) => img.data.set([...rgbs[s], 255], i * 4));
+    x.putImageData(img, 0, 0);
+    fig.append(cv); const cap = document.createElement("figcaption"); cap.textContent = f.gen; fig.append(cap); strip.append(fig);
+  });
+  strip.scrollLeft = strip.scrollWidth;
+}
+function drawChart() {
+  const cv = $("chart"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+  x.clearRect(0, 0, W, H);
+  x.strokeStyle = "rgba(236,232,225,.08)"; x.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { x.beginPath(); x.moveTo(0, H * i / 4); x.lineTo(W, H * i / 4); x.stroke(); }
+  if (history.length < 2 || !colors) return;
+  const total = world.rows * world.cols, span = Math.max(100, history.length - 1);
+  A.states.forEach((_, s) => {
+    x.beginPath(); x.lineWidth = 3; x.strokeStyle = CL.lum(colors[s]) < .02 ? CL.mix(colors[s], "#ffffff", .35) : colors[s];
+    history.forEach((c, t) => { const px = t / span * W, py = H - 4 - c[s] / total * (H - 8); t ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.stroke();
+  });
+}
+function updateLabel() {
+  $("labelTitle").textContent = A.name;
+  $("labelGen").textContent = `Generația ${gen}, grilă ${world.rows} × ${world.cols}${comp.deterministic ? "" : ", cu probabilități"}`;
+  $("labelCredit").innerHTML = CL.credit(A, choice);
+  $("gen").innerHTML = `${gen}<small>generații</small>`;
+}
+
+/* ---------- colours ---------- */
+function applyColors() {
+  colors = CL.colorsFor(A, choice);
+  if (!choice.saved) CL.keepDraft(A, choice);
+  CL.paintChrome(A, choice);
+  document.querySelectorAll("[data-sw]").forEach(el => el.style.background = colors[+el.dataset.sw]);
+  renderSource(); renderStates(); checkContrast(); showJson();
+  if (world) { draw(); drawChart(); renderStrip(); updateLabel(); }
+}
+function renderSource() {
+  const file = choice.palette === "file", p = CL.painting(choice.palette);
+  $("srcImg").style.visibility = file ? "hidden" : "visible";
+  if (!file) { $("srcImg").src = p.image; $("srcImg").alt = `${p.painting}, ${p.artist}`; }
+  $("srcTitle").textContent = file ? "Culorile din fișier" : p.painting;
+  $("srcArtist").textContent = file ? entry.path : `${p.artist}, ${p.year}`;
+  $("srcHow").textContent = choice.saved ? "Păstrată pentru acest automat" : choice.auto ? "Aleasă automat pentru acest automat" : "Aleasă de tine, încă nepăstrată";
+  $("chips").innerHTML = CL.sourceColors(A, choice).map(c => `<span style="background:${c}"></span>`).join("");
+}
+function renderStates() {
+  const st = $("states"); st.innerHTML = "";
+  const pal = CL.sourceColors(A, choice);
+  /* the automaton's own colours are offered too, unless they are already the palette */
+  const fileCols = choice.palette === "file" ? [] : A.states.map(s => s.color).filter(c => !pal.includes(c));
+  A.states.forEach((state, i) => {
+    const locked = !!(choice.locked || {})[state.name];
+    const usedBy = c => A.states.filter((s, j) => j !== i && colors[j] === c).map(s => s.name);
+    const sw = c => { const u = usedBy(c); return `<button role="radio" aria-checked="${colors[i] === c}" style="background:${c}" data-c="${c}" aria-label="${c}${u.length ? ", folosită de " + u.join(", ") : ""}" title="${c}${u.length ? ", folosită de " + u.join(", ") : ""}"><small>${u.length ? u[0] : ""}</small></button>`; };
+    const row = document.createElement("div"); row.className = "st" + (openState === state.name ? " open" : "");
+    row.innerHTML = `
+      <div class="st-row">
+        <button class="sw" style="background:${colors[i]}" aria-expanded="${openState === state.name}" aria-label="Schimbă culoarea pentru ${state.name}, acum ${colors[i]}"></button>
+        <div class="nm">${CL.esc(state.name)}</div>
+        <div class="ct" data-i="${i}"></div>
+        <button class="lock" aria-pressed="${locked}" aria-label="${locked ? "Deblochează" : "Blochează"} culoarea pentru ${state.name}">
+          <svg viewBox="0 0 16 16"><rect x="3.5" y="7.5" width="9" height="6" rx="1.2"/><path d="${locked ? "M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2" : "M5.5 7.5V5.3a2.5 2.5 0 0 1 4.8-1"}"/></svg></button>
+      </div>
+      <div class="choose">
+        <div class="lbl">${choice.palette === "file" ? "Culorile din fișier" : "Toate culorile din " + CL.esc(CL.painting(choice.palette).painting)}</div>
+        <div class="swatches" role="radiogroup" aria-label="Culoare pentru ${state.name}">${pal.map(sw).join("")}</div>
+        ${fileCols.length ? `<div class="from">Sau culorile din fișierul automatului</div><div class="swatches" role="radiogroup">${fileCols.map(sw).join("")}</div>` : ""}
+      </div>`;
+    row.querySelector(".sw").onclick = () => { openState = openState === state.name ? null : state.name; renderStates(); };
+    row.querySelectorAll(".swatches button").forEach(b => b.onclick = () => {
+      choice = { ...choice, locked: { ...(choice.locked || {}), [state.name]: b.dataset.c }, saved: false, auto: false };
+      applyColors(); CL.say(`${state.name} are acum culoarea ${b.dataset.c}`);
+    });
+    row.querySelector(".lock").onclick = () => {
+      const l = { ...(choice.locked || {}) };
+      if (l[state.name]) delete l[state.name]; else l[state.name] = colors[i];
+      choice = { ...choice, locked: l, saved: false, auto: false }; applyColors();
+    };
+    st.append(row);
+  });
+  renderCounts();
+}
+function renderCounts() {
+  if (!world) return;
+  const c = history[history.length - 1], total = world.rows * world.cols;
+  document.querySelectorAll(".ct").forEach(el => { const v = c[+el.dataset.i] || 0; el.textContent = `${v.toLocaleString("ro-RO")} (${(v / total * 100).toFixed(1)}%)`; });
+}
+function checkContrast() {
+  let worst = null;
+  for (let i = 0; i < colors.length; i++) for (let j = i + 1; j < colors.length; j++) {
+    const d = CL.dist(colors[i], colors[j]); if (!worst || d < worst.d) worst = { d, a: A.states[i].name, b: A.states[j].name };
+  }
+  const w = $("warn");
+  if (worst && worst.d < 55) { w.textContent = `${worst.a} și ${worst.b} ${worst.d < 1 ? "au aceeași culoare" : "se deosebesc greu pe grilă"}. Alege altă culoare pentru una dintre ele.`; w.classList.add("show"); }
+  else w.classList.remove("show");
+}
+const choiceJson = () => { const o = { palette: choice.palette }; if (Object.keys(choice.locked || {}).length) o.locked = choice.locked; return o; };
+function showJson() {
+  const saved = CL.savedChoices();
+  $("json").textContent = JSON.stringify({ ...saved, [A.name]: choiceJson() }, null, 2);
+  $("savedNote").textContent = choice.saved ? "Culorile sunt păstrate. Dacă le schimbi, apasă din nou ca să păstrezi noua variantă."
+    : saved[A.name] ? "Ai schimbat culorile păstrate. Apasă ca să păstrezi noua variantă."
+    : "Nimic păstrat încă. Data viitoare automatul primește din nou o pictură aleasă automat.";
+  $("forget").hidden = !saved[A.name];
+}
+function setPalette(id) { choice = { palette: id, locked: choice.locked || {}, saved: false, auto: false }; openState = null; applyColors(); }
+
+function openGallery() {
+  const g = $("galleryGrid"); g.innerHTML = "";
+  CL.PALETTES.forEach(p => {
+    const b = document.createElement("button"); b.className = "work"; b.setAttribute("aria-current", p.id === choice.palette);
+    b.innerHTML = `<img loading="lazy" src="${p.image}" alt=""><div class="c">${p.colors.map(c => `<span style="background:${c}"></span>`).join("")}</div><div class="t">${p.painting}</div><div class="a">${p.artist}, ${p.year}</div>`;
+    b.onclick = () => { setPalette(p.id); $("gallery").close(); CL.say(`Culori după ${p.painting}`); };
+    g.append(b);
+  });
+  $("gallery").showModal();
+}
+
+/* ---------- wiring ---------- */
+function showBoundary() { $("boundary").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === boundary)); }
+$("boundary").querySelectorAll("button").forEach(b => b.onclick = () => { boundary = b.dataset.v; showBoundary(); stop(); reset(); });
+$("play").onclick = () => running ? stop() : play();
+$("step").onclick = () => { stop(); tick(); };
+$("reset").onclick = () => { stop(); reset(); };
+$("restart").onclick = () => { stop(); reset(); play(); };
+sel.onchange = e => load(e.target.value);
+$("speed").oninput = e => $("speedOut").textContent = `${e.target.value} pe secundă`;
+["size", "seed"].forEach(id => $(id).onchange = () => { stop(); reset(); });
+$("openGallery").onclick = openGallery;
+$("closeGallery").onclick = () => $("gallery").close();
+$("shuffle").onclick = () => { const o = CL.PALETTES.filter(p => p.id !== choice.palette); setPalette(o[Math.floor(Math.random() * o.length)].id); CL.say(`Culori după ${CL.painting(choice.palette).painting}`); };
+$("fileColors").onclick = () => { choice = { palette: "file", locked: {}, saved: false, auto: false }; openState = null; applyColors(); CL.say("Culorile din fișierul automatului"); };
+$("save").onclick = () => { CL.saveChoice(A.name, choiceJson()); choice = { ...choice, saved: true, auto: false }; applyColors(); CL.say("Culorile sunt păstrate pentru " + A.name); };
+$("forget").onclick = () => { CL.forgetChoice(A.name); sessionStorage.removeItem("cellab.draft." + A.name); choice = CL.choiceFor(A); applyColors(); CL.say("Automatul primește din nou o pictură aleasă automat"); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && openState) { openState = null; renderStates(); } });
+
+$("world").addEventListener("mousemove", e => {
+  const r = e.target.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / r.width * world.cols), y = Math.floor((e.clientY - r.top) / r.height * world.rows);
+  if (x < 0 || y < 0 || x >= world.cols || y >= world.rows) return;
+  const tip = $("tip"); tip.style.display = "block";
+  tip.innerHTML = `<b>${A.states[world.grid[y * world.cols + x]].name}</b>, celula (${y}, ${x})`;
+  tip.style.left = (e.clientX - r.left + 26) + "px"; tip.style.top = (e.clientY - r.top + 4) + "px";
+});
+$("world").addEventListener("mouseleave", () => $("tip").style.display = "none");
+
+/* link parameters for demos: ?automat=automata/cyclic.json&pictura=starry_night&gen=80&deschide=S1 */
+const q = new URLSearchParams(location.search);
+load(q.get("automat") || CL.current());
+if (CL.PALETTES.some(p => p.id === q.get("pictura"))) setPalette(q.get("pictura"));
+if (q.get("deschide")) { openState = q.get("deschide"); renderStates(); }
+for (let i = 0, n = Math.min(500, +q.get("gen") || 0); i < n; i++) tick();
+</script>
+</body>
+</html>

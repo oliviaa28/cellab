@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CelLab · Rulări salvate</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<style>
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; margin: 12px 0 0; }
+  .facts dt { color: var(--ink-3); }
+  .facts dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  .cmd { font: 11.5px/1.5 var(--mono); background: rgba(0,0,0,.35); padding: 8px 10px; border-radius: 6px; color: var(--ink-2); margin: 6px 0 0; overflow-x: auto; white-space: pre; }
+  .block { border-bottom: 1px solid var(--line); padding: 14px 0; }
+  .block:first-child { padding-top: 0; }
+  .block:last-child { border: 0; }
+  .block h2 { margin-bottom: 10px; }
+
+  .wall { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 26px 24px 16px; min-width: 0; overflow-y: auto; }
+  #world { width: clamp(240px, min(58vh, 46vw), 620px); height: auto; cursor: crosshair; }
+  #world.line { height: auto; }
+  .tip { position: absolute; pointer-events: none; background: var(--paper); color: var(--paper-ink); font-size: 12px; padding: 6px 8px; border-radius: 4px; white-space: nowrap; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .label { min-width: 300px; max-width: 480px; }
+  .transport { width: min(760px, 100%); display: flex; flex-direction: column; gap: 10px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ctl { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line-2); background: rgba(0,0,0,.25); display: grid; place-items: center; cursor: pointer; }
+  .ctl svg { width: 15px; height: 15px; fill: var(--ink); }
+  .ctl.play { width: 48px; height: 48px; background: var(--accent); border-color: transparent; }
+  .ctl.play svg { fill: var(--on-accent); width: 18px; height: 18px; }
+  .gen { margin-left: 10px; font: 30px/1 var(--serif); font-variant-numeric: tabular-nums; }
+  .gen small { font: 13px var(--sans); color: var(--ink-3); margin-left: 4px; }
+  .speed { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 12.5px; }
+  .speed input { width: 120px; }
+  .timeline { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+  .legend { display: flex; flex-direction: column; gap: 6px; }
+  .lg { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 8px; background: rgba(0,0,0,.2); }
+  .lg i { width: 22px; height: 22px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+  .lg i.dot { border-radius: 50%; width: 12px; height: 12px; margin: 5px; }
+  .lg b { font-weight: 600; font-size: 13px; }
+  .lg span { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .ramp { height: 14px; border-radius: 4px; }
+  .rampnums { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .chart canvas { width: 100%; height: 92px; display: block; }
+  .side a { color: var(--ink); }
+  #toSim { align-self: flex-start; text-decoration: none; }
+
+  .empty-state { max-width: 520px; text-align: left; }
+  .empty-state h1 { font: 34px/1.1 var(--serif); margin: 0 0 10px; }
+  .empty-state p { color: var(--ink-2); }
+  @media (max-width: 1100px) { .wall { order: -1; overflow: visible; } #world { width: min(92vw, 560px); } .speed { margin-left: 0; width: 100%; } .speed input { flex: 1; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side left" aria-label="Rularea">
+    <section class="block">
+      <h2>Rularea</h2>
+      <div class="field"><label for="run">Rulare salvată de demo.py</label><select id="run"></select></div>
+      <p class="hint" id="runDesc"></p>
+      <dl class="facts" id="facts"></dl>
+    </section>
+    <section class="block">
+      <h2>De unde vine</h2>
+      <p class="hint">Generațiile sunt calculate de motorul Python și citite din folderul rulării. Pagina doar le desenează.</p>
+      <div class="cmd" id="cmdResume"></div>
+      <p class="hint" style="margin-top:8px">După o rulare nouă, actualizează pagina cu:</p>
+      <div class="cmd">python export_interface.py</div>
+    </section>
+  </aside>
+
+  <main class="wall" id="wall">
+    <div class="frame"><canvas id="world" aria-label="Grila automatului"></canvas><div class="tip" id="tip"></div></div>
+    <div class="label" aria-live="polite">
+      <h1 id="labelTitle"></h1>
+      <p id="labelGen"></p>
+      <p id="labelCredit"></p>
+    </div>
+    <div class="transport">
+      <div class="controls">
+        <button class="ctl" id="reset" aria-label="Înapoi la prima generație păstrată"><svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM14 3v10L6 8z"/></svg></button>
+        <button class="ctl play" id="play" aria-label="Pornește"><svg viewBox="0 0 16 16" id="playIcon"><path d="M4 2.5l10 5.5-10 5.5z"/></svg></button>
+        <button class="ctl" id="step" aria-label="Generația următoare păstrată"><svg viewBox="0 0 16 16"><path d="M2 3v10l8-5zM11 3h2v10h-2z"/></svg></button>
+        <div class="gen" id="gen"></div>
+        <label class="speed">Viteză <input type="range" id="speed" min="1" max="30" value="8"> <span id="speedOut">8 pe secundă</span></label>
+      </div>
+      <label class="timeline"><span id="firstGen"></span><input type="range" id="scrub" min="0" value="0" aria-label="Generația afișată"><span id="lastGen"></span></label>
+    </div>
+  </main>
+
+  <aside class="side right" aria-label="Ce se vede">
+    <h2>Ce se vede</h2>
+    <div class="legend" id="legend"></div>
+    <div id="rampBox" hidden>
+      <div class="lbl" style="margin-bottom:6px" id="rampTitle"></div>
+      <div class="ramp" id="ramp"></div>
+      <div class="rampnums"><span id="rampLow"></span><span id="rampHigh"></span></div>
+    </div>
+    <div class="chart" id="chartBox"><div class="lbl" style="margin-bottom:4px">Câte celule are fiecare stare, în generațiile păstrate</div><canvas id="chart" width="580" height="184"></canvas></div>
+    <p class="hint" id="colorNote"></p>
+    <a class="pbtn" id="toSim" hidden>Deschide automatul în Simulare</a>
+  </aside>
+</div>
+
+<script src="data/palettes.js"></script>
+<script src="data/files.js"></script>
+<script src="data/runs.js"></script>
+<script src="app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const RUNS = window.CELLAB_RUNS || [];
+CL.topBar("Rulări salvate");
+
+if (!RUNS.length) {
+  document.querySelector(".layout").hidden = true;
+  document.body.insertAdjacentHTML("beforeend", `<main class="wall"><div class="empty-state">
+    <h1>Nicio rulare încă</h1>
+    <p>Rulările apar aici după ce le face programul Python. Din folderul proiectului:</p>
+    <div class="cmd">python demo.py experiments/forest_fire_statement.json\npython export_interface.py</div>
+    <p>Apoi reîncarcă pagina.</p></div></main>`);
+}
+
+const sel = $("run");
+sel.innerHTML = RUNS.map((r, i) => `<option value="${i}">${CL.esc(r.automaton.name)} · ${CL.esc(r.folder)}</option>`).join("");
+
+let run, A, choice, colors, frames, counts, index = 0, running = false, timer = null, lineMode = false, variable = null;
+
+/* one generation: the cells as numbers, decoded from base64 */
+const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
+function load(i) {
+  stop();
+  run = RUNS[i] || RUNS[0]; A = run.automaton; sel.value = RUNS.indexOf(run);
+  frames = run.cells.map(decode);
+  variable = Object.keys(run.values)[0] || null;
+  const raster = variable ? run.values[variable].grids.map(decode) : null;
+  frames.forEach((f, k) => f.values = raster && raster[k]);
+  counts = frames.map(f => { const c = new Array(A.states.length).fill(0); for (const s of f) c[s]++; return c; });
+  lineMode = run.rows === 1;
+  choice = CL.choiceFor(A);
+  colors = CL.colorsFor(A, choice);
+  CL.paintChrome(A, choice);
+  index = 0;
+  $("scrub").max = frames.length - 1;
+  $("firstGen").textContent = run.generations[0];
+  $("lastGen").textContent = run.generations[run.generations.length - 1];
+  document.querySelector(".timeline").hidden = frames.length < 2;
+  renderFacts(); renderLegend(); draw(); drawChart();
+  const sim = CL.automata().find(a => a.data && a.data.name === A.name);
+  $("toSim").hidden = !sim;
+  if (sim) $("toSim").href = "index.html?automat=" + encodeURIComponent(sim.path) + (choice.palette !== "file" ? "&pictura=" + choice.palette : "");
+}
+
+function renderFacts() {
+  const e = run.experiment, w = e.world || {}, st = e.storage || {};
+  const keep = { all: "toate", last: "doar ultima", every: `din ${st.every} în ${st.every}` }[st.mode] || st.mode;
+  const params = Object.entries({ ...(A.parameters || {}), ...(e.parameters || {}) }).map(([k, v]) => `${k} = ${v}`).join(", ");
+  $("runDesc").textContent = A.description || "";
+  $("facts").innerHTML = [
+    ["Experiment", e.automaton ? CL.esc(e.automaton) : "—"],
+    ["Lumea", `${w.rows} × ${w.cols}, ${w.boundary === "fixed" ? "margini fixe" : "marginile se unesc"}`],
+    ["Generații", `${run.generations[run.generations.length - 1]}, păstrate ${keep}`],
+    ["Seed", e.seed !== undefined ? e.seed : "—"],
+    ["Parametri", params ? CL.esc(params) : "—"],
+    ["Salvată", run.created ? new Date(run.created).toLocaleString("ro-RO") : "—"]
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  $("cmdResume").textContent = `python demo.py --resume runs/${run.folder} 10`;
+  $("topFile").innerHTML = `<span>runs/${CL.esc(run.folder)}</span>`;
+}
+
+/* colours of the numeric values: the palette from its darkest to its lightest colour */
+function rampColor(v) {
+  const pal = CL.sourceColors(A, choice).slice().sort((a, b) => CL.lum(a) - CL.lum(b));
+  const t = v / 255 * (pal.length - 1), k = Math.min(pal.length - 2, Math.floor(t));
+  return CL.mix(pal[k], pal[k + 1], t - k);
+}
+const agentColor = name => { const t = (A.agent_types || []).find(a => a.name === name); return (t && t.color) || "#ffffff"; };
+
+function renderLegend() {
+  const lg = $("legend"); lg.innerHTML = "";
+  A.states.forEach((s, i) => lg.insertAdjacentHTML("beforeend", `<div class="lg"><i style="background:${colors[i]}"></i><b>${CL.esc(s.name)}</b><span data-i="${i}"></span></div>`));
+  (A.agent_types || []).forEach(t => lg.insertAdjacentHTML("beforeend", `<div class="lg"><i class="dot" style="background:${agentColor(t.name)}"></i><b>${CL.esc(t.name)}</b><span data-agent="${CL.esc(t.name)}"></span></div>`));
+  $("rampBox").hidden = !variable;
+  if (variable) {
+    const v = run.values[variable];
+    $("rampTitle").textContent = `Valoarea „${variable}” în fiecare celulă`;
+    $("ramp").style.background = `linear-gradient(90deg, ${[0, 64, 128, 192, 255].map(rampColor).join(",")})`;
+    $("rampLow").textContent = +v.min.toFixed(3); $("rampHigh").textContent = +v.max.toFixed(3);
+  }
+  $("chartBox").hidden = A.states.length < 2;
+  $("colorNote").innerHTML = `${CL.credit(A, choice)}. Culorile se aleg din <a href="index.html">Simulare</a>, la fel pentru toate paginile.`;
+}
+
+function cellSize() { return Math.max(2, Math.floor(600 / Math.max(lineMode ? index + 1 : run.rows, run.cols))); }
+
+/* 1D automata: every generation is one row, drawn under the previous ones */
+function draw() {
+  const cv = $("world"), f = frames[index];
+  if (lineMode) {
+    const rows = Math.max(index + 1, Math.min(frames.length, run.cols)), cell = Math.max(2, Math.floor(600 / Math.max(rows, run.cols)));
+    cv.width = run.cols * cell; cv.height = rows * cell;
+    const x = cv.getContext("2d"); x.fillStyle = colors[0]; x.fillRect(0, 0, cv.width, cv.height);
+    for (let g = 0; g <= index; g++) frames[g].forEach((s, c) => { if (s) { x.fillStyle = colors[s]; x.fillRect(c * cell, g * cell, cell, cell); } });
+  } else if (f.values) {
+    const cell = cellSize(); cv.width = run.cols * cell; cv.height = run.rows * cell;
+    const x = cv.getContext("2d"), cache = {};
+    f.values.forEach((v, i) => { x.fillStyle = cache[v] || (cache[v] = rampColor(v)); x.fillRect((i % run.cols) * cell, Math.floor(i / run.cols) * cell, cell, cell); });
+  } else {
+    CL.drawGrid(cv, { rows: run.rows, cols: run.cols, grid: f }, colors, cellSize());
+  }
+  const agents = run.agents[index] || [];
+  if (agents.length) {
+    const cell = cv.width / run.cols, x = cv.getContext("2d");
+    for (const [type, r, c] of agents) {
+      x.fillStyle = agentColor(type); x.beginPath();
+      x.arc((c + .5) * cell, (r + .5) * cell, Math.max(1.5, cell * .38), 0, 2 * Math.PI); x.fill();
+    }
+  }
+  updateLabel(); renderCounts();
+}
+
+function updateLabel() {
+  const g = run.generations[index];
+  $("labelTitle").textContent = A.name;
+  $("labelGen").textContent = `Generația ${g}, grilă ${run.rows} × ${run.cols}` + (lineMode ? ", fiecare rând e o generație" : "");
+  $("labelCredit").innerHTML = CL.credit(A, choice);
+  $("gen").innerHTML = `${g}<small>generații</small>`;
+  $("scrub").value = index;
+}
+
+function renderCounts() {
+  const c = counts[index], total = run.rows * run.cols;
+  document.querySelectorAll("[data-i]").forEach(el => { const v = c[+el.dataset.i] || 0; el.textContent = `${v.toLocaleString("ro-RO")} (${(v / total * 100).toFixed(1)}%)`; });
+  const agents = run.agents[index] || [];
+  document.querySelectorAll("[data-agent]").forEach(el => { el.textContent = agents.filter(a => a[0] === el.dataset.agent).length.toLocaleString("ro-RO"); });
+}
+
+function drawChart() {
+  const cv = $("chart"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+  x.clearRect(0, 0, W, H);
+  x.strokeStyle = "rgba(236,232,225,.08)"; x.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { x.beginPath(); x.moveTo(0, H * i / 4); x.lineTo(W, H * i / 4); x.stroke(); }
+  if (counts.length < 2) return;
+  const total = run.rows * run.cols, first = run.generations[0], span = Math.max(1, run.generations[run.generations.length - 1] - first);
+  A.states.forEach((_, s) => {
+    x.beginPath(); x.lineWidth = 3; x.strokeStyle = CL.lum(colors[s]) < .02 ? CL.mix(colors[s], "#ffffff", .35) : colors[s];
+    counts.forEach((c, t) => { const px = (run.generations[t] - first) / span * W, py = H - 4 - c[s] / total * (H - 8); t ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.stroke();
+  });
+}
+
+function show(i) { index = Math.max(0, Math.min(frames.length - 1, i)); draw(); }
+function play() {
+  if (index === frames.length - 1) index = 0;
+  running = true; $("play").setAttribute("aria-label", "Pune pauză"); $("playIcon").innerHTML = '<path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/>'; loop();
+}
+function stop() { running = false; clearTimeout(timer); $("play").setAttribute("aria-label", "Pornește"); $("playIcon").innerHTML = '<path d="M4 2.5l10 5.5-10 5.5z"/>'; }
+function loop() {
+  if (!running) return;
+  if (index >= frames.length - 1) { stop(); return; }
+  show(index + 1); timer = setTimeout(loop, 1000 / +$("speed").value);
+}
+
+$("play").onclick = () => running ? stop() : play();
+$("step").onclick = () => { stop(); show(index + 1); };
+$("reset").onclick = () => { stop(); show(0); };
+$("scrub").oninput = e => { stop(); show(+e.target.value); };
+$("speed").oninput = e => $("speedOut").textContent = `${e.target.value} pe secundă`;
+sel.onchange = e => load(+e.target.value);
+
+$("world").addEventListener("mousemove", e => {
+  const r = e.target.getBoundingClientRect();
+  const rows = lineMode ? e.target.height / (e.target.width / run.cols) : run.rows;
+  const x = Math.floor((e.clientX - r.left) / r.width * run.cols), y = Math.floor((e.clientY - r.top) / r.height * rows);
+  if (x < 0 || y < 0 || x >= run.cols || y >= rows) return;
+  const f = lineMode ? frames[y] : frames[index];
+  if (!f) { $("tip").style.display = "none"; return; }
+  const cell = lineMode ? x : y * run.cols + x;
+  let text = `<b>${CL.esc(A.states[f[cell]].name)}</b>, ` + (lineMode ? `celula ${x}, generația ${run.generations[y]}` : `celula (${y}, ${x})`);
+  if (f.values && variable) { const v = run.values[variable]; text += `, ${variable} ≈ ${+(v.min + f.values[cell] / 255 * (v.max - v.min)).toFixed(2)}`; }
+  const tip = $("tip"); tip.style.display = "block"; tip.innerHTML = text;
+  tip.style.left = (e.clientX - r.left + 26) + "px"; tip.style.top = (e.clientY - r.top + 4) + "px";
+});
+$("world").addEventListener("mouseleave", () => $("tip").style.display = "none");
+
+/* ?rulare=<folder> opens a given run */
+const q = new URLSearchParams(location.search);
+if (RUNS.length) load(Math.max(0, RUNS.findIndex(r => r.folder === q.get("rulare"))));
+</script>
+</body>
+</html>
