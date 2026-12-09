@@ -1,5 +1,5 @@
 """Tests for building a dataset: one example, the fake pieces used until the real ones are ready,
-the split by rules, the whole dataset folder and make_dataset.py."""
+the split by rules, the whole dataset folder, the questions file and make_dataset.py."""
 
 import json
 import sys
@@ -11,8 +11,9 @@ import make_dataset
 
 from cellab.dataset import (
     BEHAVIOURS, MAX_STATES, RULE_DIM, SPLITS, behaviour_counts, build_dataset, check_config,
-    class_warnings, config_fingerprint, decode, example_rng, fake_encode_rule, fake_label_behaviour,
-    load_generations, load_info, load_split, make_example, random_proportions, read_config, split_rules,
+    class_warnings, config_fingerprint, decode, exact_answers, example_rng, fake_encode_rule,
+    fake_label_behaviour, load_generations, load_info, load_split, make_example, questions_and_answers,
+    random_proportions, read_config, split_rules, write_questions,
 )
 from cellab.simulation import step
 
@@ -379,6 +380,83 @@ def test_report_is_called_for_every_part(tiny, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# the questions and answers of the submission
+# ---------------------------------------------------------------------------
+
+def _labels(behaviour, start, length, proportions):
+    return {"behaviour": np.array([BEHAVIOURS.index(behaviour)]), "start": np.array([start]),
+            "length": np.array([length]), "proportions": np.array([proportions])}
+
+
+def test_the_answers_of_a_stable_example():
+    labels = _labels("stable", 12, 1, [0.75, 0.25, 0.0, 0.0])
+    q2, q4, q5 = exact_answers(labels, 0, ["OFF", "ON"], cells=64, limit=300)
+    assert [q["question"] for q in (q2, q4, q5)] == [2, 4, 5]
+    assert "300 generations" in q2["text"]
+    assert q2["exact"] == {"stable": True, "from_generation": 12}
+    assert q4["exact"] == {"OFF": 48, "ON": 16}
+    assert q5["exact"] == {"cycle": True, "from_generation": 12, "length": 1}
+
+
+def test_the_answers_of_a_cycle():
+    labels = _labels("cycle", 7, 2, [0.5, 0.25, 0.25, 0.0])
+    q2, _, q5 = exact_answers(labels, 0, ["A", "B", "C"], cells=16, limit=300)
+    assert q2["exact"] == {"stable": False, "from_generation": None}
+    assert q5["exact"] == {"cycle": True, "from_generation": 7, "length": 2}
+
+
+def test_the_answers_without_repetition():
+    labels = _labels("no_repeat", -1, -1, [0.5, 0.5, 0.0, 0.0])
+    q2, _, q5 = exact_answers(labels, 0, ["A", "B"], cells=16, limit=300)
+    assert q2["exact"] == {"stable": False, "from_generation": None}
+    assert q5["exact"] == {"cycle": False, "from_generation": None, "length": None}
+
+
+def test_the_questions_cover_test_and_known(tiny, tmp_path):
+    content = questions_and_answers(_build(tiny, tmp_path))
+    assert [example["part"] for example in content["examples"]] == ["test"] * 2 + ["known"] * 3
+    assert content["fake"] is True
+    assert (content["dataset"], content["seed"], content["limit"]) == ("tiny", 5, 20)
+
+
+def test_every_example_can_be_made_again(tiny, tmp_path):
+    content = questions_and_answers(_build(tiny, tmp_path))
+    rules = {rule["name"]: rule for rule in tiny["rules"] + tiny["known"]}
+    for example in content["examples"]:
+        again = make_example(rules[example["rule"]], tiny, example["example"], fake_label_behaviour)
+        rows = ["".join(str(code) for code in row) for row in again["grid"]]
+        assert example["initial_state"] == rows
+    known = [example["example"] for example in content["examples"] if example["part"] == "known"]
+    assert known == [0, 1, 2]
+
+
+def test_the_answers_are_the_saved_labels(tiny, tmp_path):
+    def label_behaviour(automaton, state, rng, limit):
+        first = next(iter(automaton["state_codes"]))
+        return {"behaviour": "stable", "start": 3, "length": 1, "proportions": {first: 1.0},
+                "final_state": np.zeros(state["cells"].shape, dtype=np.int64)}
+
+    def encode_rule(automaton):
+        return np.ones(RULE_DIM, dtype=np.float32)
+
+    target = build_dataset(tiny, encode_rule, label_behaviour, tmp_path)
+    content = questions_and_answers(target, parts=("known",))
+    assert content["fake"] is False
+    assert len(content["examples"]) == 3
+    for example in content["examples"]:
+        q2, q4, _ = example["questions"]
+        assert q2["exact"] == {"stable": True, "from_generation": 3}
+        assert q4["exact"] == {"OFF": 64, "FIRING": 0, "DYING": 0}
+
+
+def test_write_questions(tiny, tmp_path):
+    target = _build(tiny, tmp_path)
+    path = write_questions(target)
+    assert path == target / "questions.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == questions_and_answers(target)
+
+
+# ---------------------------------------------------------------------------
 # the command
 # ---------------------------------------------------------------------------
 
@@ -399,6 +477,7 @@ def test_the_command_builds_the_small_dataset_with_fake_pieces(output, capsys):
     assert "train      70 examples" in printed
     assert "known      20 examples" in printed
     assert (output / "small" / "known.npz").is_file()
+    assert (output / "small" / "questions.json").is_file()
 
 
 def test_check_writes_nothing(output, capsys):

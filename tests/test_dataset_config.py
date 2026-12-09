@@ -2,12 +2,14 @@
 and make_dataset.py."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 import make_dataset
 from cellab.conventions import PROJECT_ROOT
 from cellab.dataset import check_config, describe, read_config, split_counts
+from cellab.validator import has_errors
 
 
 SPLIT = {"train": 0.7, "val": 0.15, "test": 0.15}
@@ -315,3 +317,15 @@ def test_the_command_stops_on_a_wrong_configuration(capsys):
     out = capsys.readouterr().out
     assert "does not exist" in out
     assert "Nothing was generated." in out
+
+
+def test_the_main_configuration_is_valid():
+    raw = json.loads(Path(PROJECT_ROOT, "datasets/configs/main.json").read_text(encoding="utf-8"))
+    assert raw["random_automata"]["count"] == 1000
+    # the 1000 rules are added later in datasets/random_automata; the sample folder stands in for them
+    raw["random_automata"] = {"folder": "datasets/random_automata_sample", "starts": 5}
+    config, issues = check_config(raw)
+    assert not has_errors(issues), issues
+    assert [rule["name"] for rule in config["known"]] == [
+        "brians_brain_random", "cyclic_random", "crystal_growth_center", "forest_fire_statement", "voter_random"]
+    assert all(rule["starts"] == 100 for rule in config["known"])
