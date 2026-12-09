@@ -43,7 +43,8 @@ checked against schema/dataset.schema.json): a folder of random rules, split
 between train, val and test by rule, and a few known automata of the project,
 kept apart for the final test. Every automaton runs in the same toroidal world,
 from random initial states. read_config() reads and checks such a file;
-build_dataset() makes every example and writes the dataset folder.
+build_dataset() makes every example and writes the dataset folder;
+write_questions() adds the questions of the submission with their exact answers.
 """
 
 from __future__ import annotations
@@ -783,9 +784,98 @@ def build_dataset(config: dict, encode_rule, label_behaviour, output=DEFAULT_OUT
         "parts": parts,
         "rules": rules_info,
         "warnings": class_warnings(random_counts),
+        "fake": encode_rule is fake_encode_rule or label_behaviour is fake_label_behaviour,
         "seconds": round(time.perf_counter() - started, 1),
         "config_fingerprint": config_fingerprint(config["raw"]),
     }
     save_info(target, info)
     (target / "config.json").write_text(json.dumps(config["raw"], indent=2, ensure_ascii=False), encoding="utf-8")
     return target
+
+
+# ---------------------------------------------------------------------------
+# Questions and answers, for the submission
+# ---------------------------------------------------------------------------
+
+QUESTIONS_FILE = "questions.json"
+
+QUESTION_TEXT = {
+    2: "Does the system become stable within {limit} generations, and from which generation?",
+    4: "How many cells of each state are there after {limit} generations?",
+    5: "Does the system enter a cycle within {limit} generations? From which generation, "
+       "and how long is the cycle? (a stable state is a cycle of length 1)",
+}
+
+
+def exact_answers(labels: dict[str, np.ndarray], i: int, states: list[str], cells: int, limit: int) -> list[dict]:
+    """Questions 2, 4 and 5 for example i, with the exact answers read from its labels."""
+    behaviour = BEHAVIOURS[int(labels["behaviour"][i])]
+    start = int(labels["start"][i])
+    length = int(labels["length"][i])
+    stable = behaviour == "stable"
+    repeats = behaviour != "no_repeat"
+
+    counts = {}
+    for code, name in enumerate(states):
+        counts[name] = round(float(labels["proportions"][i][code]) * cells)
+
+    return [
+        {"question": 2, "text": QUESTION_TEXT[2].format(limit=limit),
+         "exact": {"stable": stable, "from_generation": start if stable else None}},
+        {"question": 4, "text": QUESTION_TEXT[4].format(limit=limit),
+         "exact": counts},
+        {"question": 5, "text": QUESTION_TEXT[5].format(limit=limit),
+         "exact": {"cycle": repeats,
+                   "from_generation": start if repeats else None,
+                   "length": length if repeats else None}},
+    ]
+
+
+def questions_and_answers(folder: str | Path, parts=("test", "known")) -> dict:
+    """The questions of the submission for every example of some parts, with the exact answers.
+
+    Every example also has its initial state (one string of state codes per row)
+    and its number among the examples of its rule: make_example(rule, config, number)
+    makes it again from the configuration.
+    """
+    info = load_info(folder)
+    rules = {rule["rule_id"]: rule for rule in info["rules"]}
+    cells = info["world"]["rows"] * info["world"]["cols"]
+
+    examples = []
+    for part in parts:
+        _, _, labels, _ = load_split(folder, part)
+        generations, _ = load_generations(folder, part)
+        numbers = {}        # the examples of a rule are written one after the other: 0, 1, 2, ...
+        for i, rule_id in enumerate(labels["rule_id"].tolist()):
+            rule = rules[rule_id]
+            number = numbers.get(rule_id, 0)
+            numbers[rule_id] = number + 1
+            examples.append({
+                "part": part,
+                "rule": rule["name"],
+                "automaton": rule["automaton"],
+                "file": rule["file"],
+                "states": rule["states"],
+                "example": number,
+                "initial_state": ["".join(str(code) for code in row) for row in generations[i, 0]],
+                "questions": exact_answers(labels, i, rule["states"], cells, info["limit"]),
+            })
+
+    return {
+        "dataset": info["name"],
+        "seed": info["seed"],
+        "config_fingerprint": info["config_fingerprint"],
+        "world": info["world"],
+        "limit": info["limit"],
+        "fake": info["fake"],
+        "examples": examples,
+    }
+
+
+def write_questions(folder: str | Path, parts=("test", "known")) -> Path:
+    """Write questions.json in the dataset folder."""
+    path = Path(folder) / QUESTIONS_FILE
+    content = questions_and_answers(folder, parts)
+    path.write_text(json.dumps(content, indent=2, ensure_ascii=False), encoding="utf-8")
+    return path

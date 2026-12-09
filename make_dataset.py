@@ -8,7 +8,9 @@ Usage (from the project folder):
 
 The configuration is checked first; every problem is printed and nothing is
 written if there is an error. The data goes to datasets/generated/<name>/,
-where <name> is the name written in the configuration.
+where <name> is the name written in the configuration, together with
+questions.json: questions 2, 4 and 5 for every example of test and known,
+with the exact answers.
 
 --fake   uses fake_encode_rule and fake_label_behaviour (random labels, rule
          vectors of zeros), to have data with the right form before the real
@@ -24,6 +26,7 @@ import time
 
 from cellab.dataset import (
     DEFAULT_OUTPUT, build_dataset, describe, fake_encode_rule, fake_label_behaviour, load_info, read_config,
+    write_questions,
 )
 from cellab.validator import has_errors
 
@@ -93,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for warning in load_info(target)["warnings"]:
         print(f"  Warning: {warning}")
+    questions = write_questions(target)
+    print(f"  questions and exact answers (test and known): {questions.name}")
     print(f"Done in {time.perf_counter() - started:.1f} s: {target}")
     return 0
 
