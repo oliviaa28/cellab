@@ -1,0 +1,9 @@
+{
+  "name": "behaviour_2d_fake",
+  "seed": 0,
+  "dataset": "fake",
+  "fake": {"train": 2000, "val": 400, "size": 16},
+  "model": {"hidden_channels": 16, "num_conv_layers": 2, "rule_hidden": 64, "rule_summary": 32, "use_grid": true},
+  "training": {"batch_size": 64, "learning_rate": 0.001, "max_epochs": 30, "patience": 5, "proportion_weight": 10.0},
+  "output": "models/behaviour_2d_fake.pt"
+}
