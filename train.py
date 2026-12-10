@@ -5,6 +5,7 @@ import copy
 import csv
 import inspect
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -15,11 +16,15 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
+from cellab.conventions import PROJECT_ROOT
 from cellab.dataset import load_split
+from cellab.loader import safe_path
 from cellab.nn_model import CLASSES, RULE_DIM, S_MAX, BehaviourNet, save_model
 
 REQUIRED_KEYS = ("name", "seed", "dataset", "model", "training", "output")
 TRAINING_KEYS = ("batch_size", "learning_rate", "max_epochs", "patience", "proportion_weight")
+MAX_EPOCHS = 10000
+NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 MODEL_KEYS = tuple(name for name in inspect.signature(BehaviourNet.__init__).parameters if name != "self")
 
 
@@ -31,22 +36,9 @@ def _check_positive(section: dict[str, Any], key: str, where: str, allow_zero: b
         raise ValueError(f"{where}.{key} must be {'at least 0' if allow_zero else 'greater than 0'}, got {value!r}")
 
 
-def read_config(path: str | Path) -> dict[str, Any]:
-    path = Path(path)
-    if not path.is_file():
-        raise FileNotFoundError(f"configuration not found: {path}")
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError(f"{path} is not valid JSON: {error}") from None
-    if not isinstance(config, dict):
-        raise ValueError(f"{path} must contain a JSON object")
-
-    missing = [key for key in REQUIRED_KEYS if key not in config]
-    if missing:
-        raise ValueError(f"{path} is missing: {', '.join(missing)}")
-
-    training = config["training"]
+def _check_training(training: Any) -> None:
+    if not isinstance(training, dict):
+        raise ValueError("training must be a JSON object")
     for key in TRAINING_KEYS:
         if key not in training:
             raise ValueError(f"training.{key} is missing")
@@ -54,17 +46,64 @@ def read_config(path: str | Path) -> dict[str, Any]:
     for key in ("batch_size", "max_epochs", "patience"):
         if not isinstance(training[key], int):
             raise ValueError(f"training.{key} must be an integer, got {training[key]!r}")
+    if training["max_epochs"] > MAX_EPOCHS:
+        raise ValueError(f"training.max_epochs must be at most {MAX_EPOCHS}, got {training['max_epochs']}")
 
-    unknown = [key for key in config["model"] if key not in MODEL_KEYS]
+
+def _check_model(model: Any) -> None:
+    if not isinstance(model, dict):
+        raise ValueError("model must be a JSON object")
+    unknown = [key for key in model if key not in MODEL_KEYS]
     if unknown:
         raise ValueError(f"unknown model settings: {', '.join(unknown)} (allowed: {', '.join(MODEL_KEYS)})")
 
+
+def _check_fake(fake: Any) -> None:
+    if not isinstance(fake, dict):
+        raise ValueError("a fake dataset needs a 'fake' section with train, val and size")
+    for key in ("train", "val", "size"):
+        _check_positive(fake, key, "fake")
+
+
+def _inside_project(value: Any, key: str, project_root: str | Path) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{key} must be a path, got {value!r}")
+    full_path = safe_path(value, project_root)
+    if full_path is None:
+        raise ValueError(f"{key} must stay inside the project folder, got {value!r}")
+    return str(full_path)
+
+
+def _load_json_object(path: str | Path, project_root: str | Path) -> dict[str, Any]:
+    full_path = safe_path(str(path), project_root)
+    if full_path is None:
+        raise ValueError(f"the configuration must be inside the project folder, got {path}")
+    if not full_path.is_file():
+        raise FileNotFoundError(f"configuration not found: {path}")
+    try:
+        config = json.loads(full_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path} is not valid JSON: {error}") from None
+    if not isinstance(config, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return config
+
+
+def read_config(path: str | Path, project_root: str | Path = PROJECT_ROOT) -> dict[str, Any]:
+    config = _load_json_object(path, project_root)
+    missing = [key for key in REQUIRED_KEYS if key not in config]
+    if missing:
+        raise ValueError(f"{path} is missing: {', '.join(missing)}")
+    if not isinstance(config["name"], str) or not NAME_PATTERN.fullmatch(config["name"]):
+        raise ValueError(f"name may contain only letters, digits, '_' and '-', got {config['name']!r}")
+
+    _check_training(config["training"])
+    _check_model(config["model"])
     if config["dataset"] == "fake":
-        fake = config.get("fake")
-        if not isinstance(fake, dict):
-            raise ValueError("a fake dataset needs a 'fake' section with train, val and size")
-        for key in ("train", "val", "size"):
-            _check_positive(fake, key, "fake")
+        _check_fake(config.get("fake"))
+    else:
+        config["dataset"] = _inside_project(config["dataset"], "dataset", project_root)
+    config["output"] = _inside_project(config["output"], "output", project_root)
     return config
 
 
@@ -125,7 +164,7 @@ def make_loader(grids: np.ndarray, rules: np.ndarray, labels: dict[str, np.ndarr
         torch.as_tensor(labels["proportions"], dtype=torch.float32),
     )
     generator = torch.Generator().manual_seed(seed) if shuffle else None
-    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, generator=generator)
+    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, generator=generator, num_workers=0)
 
 
 def compute_loss(class_logits: torch.Tensor, proportion_logits: torch.Tensor,
@@ -202,7 +241,7 @@ def train(config: dict[str, Any], verbose: bool = True) -> dict[str, Any]:
     val_loader = make_loader(*data["val"], training["batch_size"], False, config["seed"])
 
     model = BehaviourNet(**config["model"])
-    optimizer = torch.optim.Adam(model.parameters(), lr=training["learning_rate"])
+    optimizer = torch.optim.Adam(model.parameters(), lr=training["learning_rate"], weight_decay=0.0)
 
     history = []
     best_loss = float("inf")
@@ -212,7 +251,8 @@ def train(config: dict[str, Any], verbose: bool = True) -> dict[str, Any]:
     waiting = 0
     started = time.perf_counter()
 
-    for epoch in range(1, training["max_epochs"] + 1):
+    max_epochs = min(int(training["max_epochs"]), MAX_EPOCHS)
+    for epoch in range(1, max_epochs + 1):
         train_result = train_one_epoch(model, train_loader, optimizer, weight)
         val_result = evaluate(model, val_loader, weight)
         history.append({
@@ -253,14 +293,19 @@ def train(config: dict[str, Any], verbose: bool = True) -> dict[str, Any]:
     return {"history": history, "metrics": metrics, "model": model}
 
 
-def save_history(history: list[dict[str, Any]], name: str, folder: str | Path = "reports/d3/training") -> None:
+def save_history(history: list[dict[str, Any]], name: str, folder: str | Path = "reports/d3/training",
+                 project_root: str | Path = PROJECT_ROOT) -> None:
+    if not NAME_PATTERN.fullmatch(name):
+        raise ValueError(f"name may contain only letters, digits, '_' and '-', got {name!r}")
+    target = safe_path(str(folder), project_root)
+    if target is None:
+        raise ValueError(f"the history folder must be inside the project folder, got {folder}")
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / f"{name}.csv").open("w", newline="", encoding="utf-8") as file:
+    target.mkdir(parents=True, exist_ok=True)
+    with (target / f"{name}.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=list(history[0]))
         writer.writeheader()
         writer.writerows(history)
@@ -278,7 +323,7 @@ def save_history(history: list[dict[str, Any]], name: str, folder: str | Path = 
     right.set_ylim(0, 1)
     figure.suptitle(name)
     figure.tight_layout()
-    figure.savefig(folder / f"{name}.png", dpi=120)
+    figure.savefig(target / f"{name}.png", dpi=120)
     plt.close(figure)
 
 

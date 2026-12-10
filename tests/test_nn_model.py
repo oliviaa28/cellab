@@ -5,7 +5,9 @@ import torch
 from cellab.loader import load_files
 from cellab.nn_model import (CLASSES, RULE_DIM, S_MAX, BehaviourNet, load_model, read_model_info,
                              save_model, state_mask)
-from train import compute_loss, fake_split, read_config, train
+import json
+
+from train import MAX_EPOCHS, compute_loss, fake_split, read_config, save_history, train
 
 SMALL_MODEL = {"hidden_channels": 8, "num_conv_layers": 2, "rule_hidden": 32, "rule_summary": 16}
 
@@ -54,7 +56,8 @@ def test_fake_split_missing_states_are_zero():
 def test_fake_split_is_reproducible():
     a = fake_split(5, seed=3)
     b = fake_split(5, seed=3)
-    assert np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1])
+    assert np.array_equal(a[0], b[0])
+    assert np.array_equal(a[1], b[1])
 
 
 def test_state_mask():
@@ -140,12 +143,58 @@ def test_read_config_errors(tmp_path):
     path = tmp_path / "config.json"
     path.write_text('{"name": "x"}', encoding="utf-8")
     with pytest.raises(ValueError, match="missing"):
-        read_config(path)
+        read_config(path, tmp_path)
     path.write_text("not json", encoding="utf-8")
     with pytest.raises(ValueError, match="JSON"):
-        read_config(path)
+        read_config(path, tmp_path)
     with pytest.raises(FileNotFoundError):
-        read_config(tmp_path / "missing.json")
+        read_config(tmp_path / "missing.json", tmp_path)
+
+
+def write_config(tmp_path, **changes):
+    config = small_config(tmp_path, **{"output": "model.pt", **changes})
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def test_read_config_keeps_paths_inside_project(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(ValueError, match="inside the project"):
+        read_config(write_config(tmp_path), project)
+    path = write_config(project, output="../outside.pt")
+    with pytest.raises(ValueError, match="inside the project"):
+        read_config(path, project)
+    path = write_config(project, dataset="../../data")
+    with pytest.raises(ValueError, match="inside the project"):
+        read_config(path, project)
+    assert read_config(write_config(project), project)["output"] == str((project / "model.pt").resolve())
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", "", 7])
+def test_read_config_rejects_bad_names(tmp_path, name):
+    with pytest.raises(ValueError, match="name"):
+        read_config(write_config(tmp_path, name=name), tmp_path)
+
+
+def test_read_config_limits_epochs(tmp_path):
+    training = {"batch_size": 32, "learning_rate": 0.003, "max_epochs": MAX_EPOCHS + 1, "patience": 5,
+                "proportion_weight": 10.0}
+    with pytest.raises(ValueError, match="max_epochs"):
+        read_config(write_config(tmp_path, training=training), tmp_path)
+
+
+def test_save_history_checks_name_and_folder(tmp_path):
+    history = [{"epoch": 1, "train_loss": 1.0, "val_loss": 1.0, "val_class_accuracy": 0.5,
+                "val_proportion_error": 0.1}]
+    with pytest.raises(ValueError, match="name"):
+        save_history(history, "../x", "out", tmp_path)
+    with pytest.raises(ValueError, match="inside the project"):
+        save_history(history, "x", "../out", tmp_path)
+    save_history(history, "x", "out", tmp_path)
+    assert (tmp_path / "out" / "x.csv").is_file()
+    assert (tmp_path / "out" / "x.png").is_file()
 
 
 def test_read_config_accepts_project_configs():
