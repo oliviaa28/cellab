@@ -1,13 +1,16 @@
 """Tests for cellab/evaluation.py, with the simple models (no trained network needed)."""
 
+import json
+
 import numpy as np
 import pytest
 
 from cellab.behaviour import label_behaviour
-from cellab.dataset import BEHAVIOURS, build_dataset, check_config, fake_encode_rule
+from cellab.dataset import BEHAVIOURS, build_dataset, check_config, fake_encode_rule, write_questions
 from cellab.evaluation import (
-    MostFrequentModel, PerfectModel, behaviour_metrics, budget_fallback, confusion_matrix, dataset_automata,
-    evaluate_part, load_part, per_automaton, predict_part, proportion_errors,
+    MostFrequentModel, PerfectModel, add_model_answers, behaviour_metrics, budget_fallback, confusion_matrix,
+    dataset_automata, evaluate_part, load_part, per_automaton, predict_part, proportion_errors,
+    write_questions_with_answers,
 )
 
 LIMIT = 300
@@ -169,3 +172,67 @@ def test_per_automaton_groups_the_examples(dataset, automata):
     assert row["predicted"] == {"stable": 0, "cycle": 0, "no_repeat": 6}
     assert sum(row["true"].values()) == 6
     assert row["accuracy"] == row["true"]["no_repeat"] / 6
+
+
+# ---------------------------------------------------------------------------
+# The questions file with the answers of the models
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def answered(dataset, automata):
+    write_questions(dataset)
+    results = {part: {"perfect": evaluate_part(PerfectModel(LIMIT), automata, load_part(dataset, part)),
+                      "wrong": evaluate_part(Wrong(), automata, load_part(dataset, part))}
+               for part in ("test", "known")}
+    questions = json.loads((dataset / "questions.json").read_text(encoding="utf-8"))
+    return questions, add_model_answers(questions, results)
+
+
+def test_every_question_gets_the_answer_of_every_model(answered):
+    questions, content = answered
+    assert content["models"] == ["perfect", "wrong"]
+    assert len(content["examples"]) == len(questions["examples"])
+    for example in content["examples"]:
+        for question in example["questions"]:
+            assert set(question["models"]) == {"perfect", "wrong"}
+
+
+def test_the_perfect_model_answers_like_the_exact_answer(answered):
+    _, content = answered
+    for example in content["examples"]:
+        q2, q4, q5 = example["questions"]
+        assert q2["models"]["perfect"] == {"stable": q2["exact"]["stable"]}
+        assert q4["models"]["perfect"] == q4["exact"]
+        assert q5["models"]["perfect"] == {"cycle": q5["exact"]["cycle"]}
+
+
+def test_a_wrong_model_keeps_its_wrong_answers(answered):
+    _, content = answered
+    for example in content["examples"]:
+        q2, q4, q5 = example["questions"]
+        assert q2["models"]["wrong"] == {"stable": False}
+        assert q5["models"]["wrong"] == {"cycle": False}
+        first = example["states"][0]
+        assert q4["models"]["wrong"] == {name: (256 if name == first else 0) for name in example["states"]}
+
+
+def test_the_exact_answers_are_not_changed(answered):
+    questions, content = answered
+    for before, after in zip(questions["examples"], content["examples"]):
+        assert [q["exact"] for q in before["questions"]] == [q["exact"] for q in after["questions"]]
+        assert before["initial_state"] == after["initial_state"]
+
+
+def test_more_examples_than_predictions_is_an_error(answered):
+    questions, _ = answered
+    empty = {"behaviour": np.zeros(0, dtype=np.int64), "proportions": np.zeros((0, 4))}
+    with pytest.raises(ValueError, match="more test examples"):
+        add_model_answers(questions, {"test": {"m": {"predictions": empty}}})
+
+
+def test_the_file_is_written_next_to_the_results(dataset, automata, tmp_path):
+    results = {"test": {"perfect": evaluate_part(PerfectModel(LIMIT), automata, load_part(dataset, "test"))}}
+    path = write_questions_with_answers(dataset, tmp_path, results)
+    assert path == tmp_path / "questions.json"
+    assert json.loads(path.read_text(encoding="utf-8"))["models"] == ["perfect"]
+    assert write_questions_with_answers(tmp_path / "missing", tmp_path, results) is None
