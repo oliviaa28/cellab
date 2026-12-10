@@ -1,0 +1,23 @@
+{
+  "config": {
+    "rule_dim": 2640,
+    "hidden_channels": 32,
+    "num_conv_layers": 3,
+    "rule_hidden": 128,
+    "rule_summary": 32,
+    "use_grid": false
+  },
+  "parameters": 346855,
+  "metrics": {
+    "best_epoch": 2,
+    "epochs_run": 12,
+    "val_class_accuracy": 0.6826666666666666,
+    "val_proportion_error": 0.17478099568684896,
+    "accuracy_stable": 0.8387096774193549,
+    "accuracy_cycle": 0.6654804270462633,
+    "accuracy_no_repeat": 0.5294117647058824,
+    "train_seconds": 1.8,
+    "parameters": 346855,
+    "use_grid": false
+  }
+}

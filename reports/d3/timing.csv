@@ -1,0 +1,13 @@
+part,model,ms_per_example
+test,most_frequent,0.011063
+test,budget_10,1.320371
+test,budget_50,4.210602
+test,budget_100,7.369585
+test,network,34.246657
+test,rule_only,32.900274
+known,most_frequent,0.010156
+known,budget_10,0.901328
+known,budget_50,1.637610
+known,budget_100,1.863880
+known,network,1.624042
+known,rule_only,1.234790
