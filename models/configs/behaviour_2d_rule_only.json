@@ -1,0 +1,8 @@
+{
+  "name": "behaviour_2d_rule_only",
+  "seed": 0,
+  "dataset": "datasets/generated/main",
+  "model": {"hidden_channels": 32, "num_conv_layers": 3, "rule_hidden": 128, "rule_summary": 32, "use_grid": false},
+  "training": {"batch_size": 64, "learning_rate": 0.001, "max_epochs": 100, "patience": 10, "proportion_weight": 10.0},
+  "output": "models/behaviour_2d_rule_only.pt"
+}

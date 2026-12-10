@@ -3,3 +3,4 @@ jsonschema
 pytest
 matplotlib
 simpleeval==1.0.8
+torch==2.11.0
