@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CelLab · Palete din picturi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0F1115; --panel: #171A21; --raised: #1F232C; --hover: #272C37;
+    --border: #2A2F3A; --border-strong: #3A4150;
+    --text: #E9EBF0; --text-2: #A3A9B8; --muted: #6C7385;
+    --accent: #7C9CFF; --accent-soft: #24304F; --ok: #4FD18B;
+    --serif: "Cormorant Garamond", Georgia, serif;
+    --sans: "Inter", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 24px;
+    padding: 14px 28px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .brand { font: 26px/1 "Instrument Serif", Georgia, serif; color: inherit; text-decoration: none; }
+  .logo { display: grid; grid-template-columns: 10px 10px; gap: 2px; }
+  .logo i { width: 10px; height: 10px; border-radius: 2.5px; }
+
+  .intro { max-width: 1320px; margin: 0 auto; padding: 40px 28px 8px; display: flex; flex-wrap: wrap;
+    align-items: end; justify-content: space-between; gap: 24px; }
+  .intro h1 { font: 600 44px/1.05 var(--serif); margin: 0 0 10px; letter-spacing: -0.01em; }
+  .intro p { margin: 0; color: var(--text-2); max-width: 62ch; }
+  .controls { display: flex; flex-direction: column; gap: 6px; }
+  .controls legend { color: var(--text-2); font-size: 12px; font-weight: 500; padding: 0; margin-bottom: 6px; }
+  fieldset.controls { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+  .seg button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: var(--muted); font-weight: 500; font-size: 12px; cursor: pointer; }
+  .seg a { padding: 6px 12px; border-radius: 6px; color: var(--muted); font-weight: 500; font-size: 12px; text-decoration: none; }
+  .seg a[aria-current] { background: var(--hover); color: var(--text); font-weight: 600; }
+  .brand em { font-style: italic; }
+  .seg button[aria-pressed="true"] { background: var(--hover); color: var(--text); font-weight: 600; }
+
+  .grid { max-width: 1320px; margin: 0 auto; padding: 24px 28px 64px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 22px; }
+
+  /* Flip card */
+  .card { perspective: 1400px; height: 452px; }
+  .inner { position: relative; height: 100%; transition: transform .7s cubic-bezier(.2,.7,.2,1); transform-style: preserve-3d; }
+  .card.flipped .inner { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    border-radius: 14px; overflow: hidden; background: var(--panel); border: 1px solid var(--border);
+    display: flex; flex-direction: column; }
+  .back { transform: rotateY(180deg); }
+  .card.active .front { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+  .preview { position: relative; height: 196px; }
+  .preview canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  .strips { display: flex; height: 56px; }
+  .strip { flex: 1; border: 0; padding: 0 0 7px; cursor: copy; position: relative;
+    display: flex; align-items: flex-end; justify-content: center; }
+  .strip span { font: 500 10.5px/1 var(--sans); letter-spacing: .02em; padding: 3px 5px; border-radius: 4px;
+    background: rgba(15,17,21,.55); color: #fff; opacity: 0; transition: opacity .15s; }
+  .strip:hover span, .strip:focus-visible span { opacity: 1; }
+  .strip.copied span { opacity: 1; background: var(--ok); color: #0F1115; }
+
+  .meta { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .meta h2 { font: 600 24px/1.1 var(--serif); margin: 0; }
+  .meta .by { color: var(--text-2); font-size: 13px; }
+  .roles { margin-top: 10px; display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
+  .roles b { font-weight: 500; color: var(--text); }
+  .roles i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .actions { margin-top: auto; display: flex; gap: 8px; padding-top: 14px; }
+  .btn { border: 1px solid var(--border-strong); background: var(--raised); padding: 8px 12px; border-radius: 8px;
+    font-weight: 600; font-size: 12.5px; cursor: pointer; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0F1115; }
+  .btn.primary[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+
+  .art { flex: 1; min-height: 0; position: relative; background: #0B0C0F; }
+  .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .art .missing { position: absolute; inset: 0; display: none; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
+  .art.failed img { display: none; } .art.failed .missing { display: grid; }
+  .label { padding: 14px 18px 16px; background: #F3F1EC; color: #1C1D21; display: flex; flex-direction: column; gap: 2px; }
+  .label h3 { font: italic 500 22px/1.1 var(--serif); margin: 0; }
+  .label .who { font-size: 13px; font-weight: 500; }
+  .label .where { font-size: 12px; color: #5D6170; }
+  .label .chips { display: flex; gap: 4px; margin-top: 8px; }
+  .label .chips i { width: 18px; height: 18px; border-radius: 4px; }
+  .label .btn { align-self: flex-start; margin-top: 10px; background: #fff; border-color: #C9CBD2; color: #1C1D21; }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+    background: var(--raised); border: 1px solid var(--border-strong); padding: 10px 14px; border-radius: 10px; transition: opacity .2s, transform .2s; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .inner { transition: none; }
+  }
+  @media (max-width: 560px) {
+    .intro h1 { font-size: 34px; }
+    .top nav { display: none; }
+  }
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Cel<em>Lab</em></a>
+  <nav class="seg" aria-label="Secțiuni">
+    <a href="index.html">Simulare</a><a href="editor.html">Editor</a><a href="palettes.html" aria-current="page">Palete</a><a href="questions.html">Întrebări</a><a href="runs.html">Rulări salvate</a>
+  </nav>
+</header>
+
+<section class="intro">
+  <div>
+    <h1>Palete din picturi</h1>
+    <p>Fiecare paletă are 6 culori luate dintr-o pictură celebră. Grila arată cum ar arăta automatul cu paleta respectivă. Întoarce cardul ca să vezi pictura. Dă click pe o culoare ca să copiezi codul ei.</p>
+  </div>
+  <fieldset class="controls">
+    <legend>Previzualizare pe</legend>
+    <div class="seg" id="automaton">
+      <button data-kind="cyclic" aria-pressed="true">Cyclic (6 stări)</button>
+      <button data-kind="forest" aria-pressed="false">Forest Fire (3 stări)</button>
+      <button data-kind="sand" aria-pressed="false">Sandpile (valori)</button>
+    </div>
+  </fieldset>
+</section>
+
+<main class="grid" id="grid"></main>
+<output class="toast" id="toast" aria-live="polite"></output>
+
+<script src="data/palettes.js"></script>
+<script>
+const PALETTES = window.PALETTES;
+
+/* ---------- colors ---------- */
+const rgb = h => [1,3,5].map(i => Number.parseInt(h.slice(i, i + 2), 16));
+const lum = h => { const [r,g,b] = rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126*r + .7152*g + .0722*b; };
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+const dist = (a, b) => { const p = rgb(a), q = rgb(b); return Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); };
+
+/* Automatic assignment: pick k colors that are as different as possible
+   (largest smallest distance between any two), darkest one first as background. */
+function pickDistinct(colors, k) {
+  let best = null, bestScore = -1;
+  const combo = (start, chosen) => {
+    if (chosen.length === k) {
+      let s = Infinity;
+      for (let i = 0; i < k; i++) for (let j = i + 1; j < k; j++) s = Math.min(s, dist(chosen[i], chosen[j]));
+      if (s > bestScore) { bestScore = s; best = chosen.slice(); }
+      return;
+    }
+    for (let i = start; i < colors.length; i++) combo(i + 1, [...chosen, colors[i]]);
+  };
+  combo(0, []);
+  return best.sort((a, b) => lum(a) - lum(b));
+}
+const byLum = cs => cs.slice().sort((a, b) => lum(a) - lum(b));
+
+/* ---------- tiny automaton snapshots ---------- */
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+const W = 48, H = 32;
+/* the state of cell (x, y) in each preview; r is the random generator */
+const previewCell = {
+  cyclic(x, y, r) {
+    const cx = W * .5, cy = H * .5, a = Math.atan2(y - cy, x - cx), d = Math.hypot(x - cx, y - cy);
+    const noise = r() < .06 ? 1 : 0;
+    return Math.floor((a / (2 * Math.PI) + 1) * 6 + d * .38 + noise) % 6;
+  },
+  /* a burnt patch (0), ringed by fire (2), in a forest (1) */
+  forest(x, y, r) {
+    const d = Math.hypot(x - W * .45, y - H * .52) + (r() - .5) * 2.2 + 1.6 * Math.sin(x * .5 + y * .2);
+    const R = 11, p = r();
+    if (d < R - 2) return p < .1 ? 1 : 0;
+    if (d < R) return p < .72 ? 2 : 1;
+    return p < .6 ? 1 : 0;
+  },
+  sand(x, y, r) {
+    const d = Math.hypot(x - W * .5, y - H * .5);
+    return Math.max(0, Math.min(5, Math.floor(5.6 - d * .36 + (r() - .5) * .9)));
+  }
+};
+function snapshot(kind, seed) {
+  const r = rng(seed), g = new Array(W * H), cell = previewCell[kind];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) g[y * W + x] = cell(x, y, r);
+  }
+  return g;
+}
+function draw(canvas, kind, colors, seed) {
+  let map = colors;
+  if (kind === "forest") map = pickDistinct(colors, 3);
+  else if (kind === "sand") map = byLum(colors);
+  const ctx = canvas.getContext("2d"), cell = 6;
+  canvas.width = W * cell; canvas.height = H * cell;
+  const g = snapshot(kind, seed);
+  ctx.fillStyle = map[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < g.length; i++) {
+    ctx.fillStyle = map[g[i]];
+    ctx.fillRect((i % W) * cell, Math.floor(i / W) * cell, cell - .6, cell - .6);
+  }
+  return map;
+}
+
+/* ---------- cards ---------- */
+const grid = document.getElementById("grid");
+const toast = document.getElementById("toast");
+let kind = "cyclic", activeId = "starry_night", toastTimer;
+const say = msg => { toast.textContent = msg; toast.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove("show"), 1800); };
+const esc = s => String(s).replaceAll(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function rolesHtml(p) {
+  if (kind === "forest") {
+    const [e, t, f] = pickDistinct(p.colors, 3);
+    return `<span><i style="background:${e}"></i><b>EMPTY</b></span><span><i style="background:${t}"></i><b>TREE</b></span><span><i style="background:${f}"></i><b>FIRE</b></span>`;
+  }
+  if (kind === "sand") return `<span>Valorile 0–5 de la <b>închis</b> la <b>deschis</b></span>`;
+  return `<span>Câte o culoare pentru fiecare din cele <b>6 stări</b></span>`;
+}
+
+function render() {
+  grid.innerHTML = "";
+  PALETTES.forEach((p, idx) => {
+    const card = document.createElement("article");
+    card.className = "card" + (p.id === activeId ? " active" : "");
+    card.setAttribute("aria-label", `Paleta ${p.name}`);
+    const title = p.museum ? `${esc(p.museum)}` : "Colecție privată";
+    card.innerHTML = `
+      <div class="inner">
+        <div class="face front">
+          <div class="preview"><canvas aria-label="Automat colorat cu paleta ${esc(p.name)}" role="img"></canvas></div>
+          <div class="strips">${p.colors.map(c => `<button class="strip" style="background:${c}" data-hex="${c}" aria-label="Copiază ${c}"><span>${c}</span></button>`).join("")}</div>
+          <div class="meta">
+            <h2>${esc(p.name)}</h2>
+            <div class="by">după ${esc(p.artist)}, ${esc(p.year)}</div>
+            <div class="roles">${rolesHtml(p)}</div>
+            <div class="actions">
+              <button class="btn primary use" aria-pressed="${p.id === activeId}">${p.id === activeId ? "Paleta activă" : "Folosește în simulare"}</button>
+              <button class="btn flip" aria-expanded="false">Vezi pictura</button>
+            </div>
+          </div>
+        </div>
+        <div class="face back" aria-hidden="true">
+          <div class="art">
+            <img loading="lazy" alt="${esc(p.painting)}, ${esc(p.artist)}" src="${p.image}">
+            <div class="missing">Imaginea nu s-a putut încărca. Verifică conexiunea la internet.</div>
+          </div>
+          <div class="label">
+            <h3>${esc(p.painting)}</h3>
+            <div class="who">${esc(p.artist)}, ${esc(p.year)}</div>
+            <div class="where">${title}</div>
+            <div class="chips" aria-hidden="true">${p.colors.map(c => `<i style="background:${c}"></i>`).join("")}</div>
+            <button class="btn back-btn" tabindex="-1">Înapoi la paletă</button>
+          </div>
+        </div>
+      </div>`;
+    grid.appendChild(card);
+    draw(card.querySelector("canvas"), kind, p.colors, 17 + idx);
+
+    const front = card.querySelector(".front"), back = card.querySelector(".back");
+    const flipBtn = card.querySelector(".flip"), backBtn = card.querySelector(".back-btn");
+    const setFlipped = on => {
+      card.classList.toggle("flipped", on);
+      flipBtn.setAttribute("aria-expanded", on);
+      front.setAttribute("aria-hidden", on); back.setAttribute("aria-hidden", !on);
+      front.querySelectorAll("button").forEach(b => b.tabIndex = on ? -1 : 0);
+      backBtn.tabIndex = on ? 0 : -1;
+      (on ? backBtn : flipBtn).focus({ preventScroll: true });
+    };
+    flipBtn.onclick = () => setFlipped(true);
+    backBtn.onclick = () => setFlipped(false);
+    card.querySelector(".art img").onerror = e => e.target.parentElement.classList.add("failed");
+    card.querySelector(".use").onclick = () => { activeId = p.id; render(); say(`Paleta „${p.name}” e acum activă`); setTimeout(() => location.href = "index.html?pictura=" + p.id, 500); };
+    card.querySelectorAll(".strip").forEach(s => s.onclick = async () => {
+      try { await navigator.clipboard.writeText(s.dataset.hex); } catch (_) {}
+      s.classList.add("copied"); s.querySelector("span").textContent = "Copiat";
+      setTimeout(() => { s.classList.remove("copied"); s.querySelector("span").textContent = s.dataset.hex; }, 1200);
+    });
+  });
+}
+
+document.querySelectorAll("#automaton button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#automaton button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  kind = b.dataset.kind; render();
+});
+render();
+</script>
+</body>
+</html>

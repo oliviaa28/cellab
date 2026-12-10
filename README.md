@@ -100,7 +100,8 @@ cellab/         pachetul Python
   rule_encoding.py    regula unui automat D3 ca vector de lungime 2640
   behaviour.py        eticheta unui exemplu D3 (stable / cycle / no_repeat, proportiile finale)
   evaluation.py       evaluarea retelei D3
-docs/           agents.md: formatul pentru agenti; d3.md: experimentul D3 si setul de date
+docs/           agents.md: formatul pentru agenti; d3.md: experimentul D3 si setul de date; interface.md: interfata
+interface/      paginile interfetei (HTML, se deschid direct in browser); datele lor se scriu cu export_interface.py
 tests/          teste; tests/invalid/ = fisiere gresite intentionat, cu eroarea asteptata
 runs/           rulari salvate (nu intra in git)
 datasets/       seturile de date pentru D3; datasets/generated/ nu intra in git (se regenereaza)
@@ -235,6 +236,18 @@ python make_dataset.py datasets/configs/main.json
 Regulile aleatoare din `datasets/random_automata/` sunt facute cu `python make_random_rules.py`.
 
 Detalii (familia de automate, impartirea pe reguli, formatul fisierelor): [docs/d3.md](docs/d3.md).
+
+## Interfata
+
+Paginile din `interface/` se deschid direct in browser (dublu-click pe `interface/index.html`).
+Pagina **Rulari salvate** reda generatiile calculate de Python pentru o rulare a demo-ului:
+
+```powershell
+python demo.py experiments/forest_fire_statement.json
+python export_interface.py
+```
+
+Detalii (paginile, ce date citesc, culorile din picturi): [docs/interface.md](docs/interface.md).
 
 ## Automate incluse
 
