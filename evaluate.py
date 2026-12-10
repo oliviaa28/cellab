@@ -19,6 +19,7 @@ of the config: in its stand_in/ subfolder, so they never mix with the real resul
     confusion.csv           the confusion matrices
     known_automata.csv      every known automaton: what is true and what each model says
     timing.csv              the time of one answer (it changes a little from run to run)
+    questions.json          the questions file of the dataset, with the answer of each model under every question
     accuracy_by_behaviour.png, confusion_<model>.png, accuracy_vs_time.png
 Everything except timing.csv and accuracy_vs_time.png is the same on every run.
 """
@@ -43,6 +44,7 @@ import numpy as np  # noqa: E402
 from cellab.dataset import BEHAVIOURS, load_info  # noqa: E402
 from cellab.evaluation import (  # noqa: E402
     MostFrequentModel, PerfectModel, budget_fallback, dataset_automata, evaluate_part, load_part, per_automaton,
+    write_questions_with_answers,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -284,6 +286,8 @@ def main(argv: list[str]) -> int:
             plot_confusion(out, name, results)
     if "test" in results:
         plot_accuracy_vs_time(out, "test", results["test"])
+    if write_questions_with_answers(dataset, out, results) is None:
+        print(f"• questions.json skipped: {dataset} has no questions file (make_dataset.py writes it)")
     print(f"• results written to {out}")
     return 0
 

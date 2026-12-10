@@ -16,6 +16,9 @@ training; known: the automata of the project):
       (question 4: how many cells of type X);
     - the time of one answer.
 
+The answers of every model are also written next to the exact ones in the
+questions file of the submission (questions 2, 4 and 5, see add_model_answers).
+
 Simple models, always available:
     PerfectModel       – calls label_behaviour (the exact answer, for testing the evaluation)
     MostFrequentModel  – always the most frequent behaviour of train (the lower limit)
@@ -32,7 +35,9 @@ import numpy as np
 
 from cellab.behaviour import label_behaviour
 from cellab.conventions import PROJECT_ROOT
-from cellab.dataset import BEHAVIOURS, MAX_STATES, check_config, decode, load_info, load_split, proportions_vector
+from cellab.dataset import (
+    BEHAVIOURS, MAX_STATES, QUESTIONS_FILE, check_config, decode, load_info, load_split, proportions_vector,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -234,3 +239,63 @@ def per_automaton(data: dict[str, Any], predictions: dict[str, np.ndarray],
             "mean_abs_error": errors["mean_abs_error"],
         })
     return rows
+
+
+# ---------------------------------------------------------------------------
+# The questions file
+# ---------------------------------------------------------------------------
+
+def model_answers(behaviour: int, proportions: np.ndarray, states: list[str], cells: int) -> dict[int, dict]:
+    """The answer of a model to questions 2, 4 and 5, in the form of the exact answers.
+
+    A model gives only the behaviour and the proportions, not the generation where
+    the repetition starts, so its answers to 2 and 5 are yes / no.
+    """
+    name = BEHAVIOURS[int(behaviour)]
+    return {
+        2: {"stable": name == "stable"},
+        4: {state: round(float(proportions[code]) * cells) for code, state in enumerate(states)},
+        5: {"cycle": name != "no_repeat"},
+    }
+
+
+def add_model_answers(questions: dict[str, Any], results: dict[str, dict[str, dict]]) -> dict[str, Any]:
+    """The questions file with, under every question, the answer of each model ("models").
+
+    results: part -> model -> evaluate_part(...). The examples of a part are in the
+    questions file in the order of the part (questions_and_answers writes them so),
+    so the n-th example of a part gets the n-th prediction of that part.
+    """
+    cells = questions["world"]["rows"] * questions["world"]["cols"]
+    position: dict[str, int] = {}
+    examples = []
+    for example in questions["examples"]:
+        part = example["part"]
+        index = position.get(part, 0)
+        position[part] = index + 1
+        answers = {}
+        for model, result in results.get(part, {}).items():
+            predictions = result["predictions"]
+            if index >= len(predictions["behaviour"]):
+                raise ValueError(f"the questions file has more {part} examples than the dataset")
+            answers[model] = model_answers(predictions["behaviour"][index], predictions["proportions"][index],
+                                           example["states"], cells)
+        questions_out = [{**question, "models": {model: answer[question["question"]]
+                                                 for model, answer in answers.items()}}
+                         for question in example["questions"]]
+        examples.append({**example, "questions": questions_out})
+    models = list(dict.fromkeys(model for part in results.values() for model in part))
+    return {**questions, "models": models,
+            "examples": examples}
+
+
+def write_questions_with_answers(dataset, out, results: dict[str, dict[str, dict]]) -> Path | None:
+    """Copy the questions file of the dataset to out/, with the answers of the models. None if it is missing."""
+    source = Path(dataset) / QUESTIONS_FILE
+    if not source.exists():
+        return None
+    questions = json.loads(source.read_text(encoding="utf-8"))
+    target = Path(out) / QUESTIONS_FILE
+    content = add_model_answers(questions, results)
+    target.write_text(json.dumps(content, indent=1, ensure_ascii=False), encoding="utf-8")
+    return target
